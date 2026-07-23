@@ -20,12 +20,6 @@ dist-ssr
 # Test binaries (compile from sources in tests/)
 tests/**/*.bin
 
-# Local dev scripts
-make_commits.ps1
-remap_dates.ps1
-remap_dates2.ps1
-rewrite_dates.py
-
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
