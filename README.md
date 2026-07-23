@@ -94,17 +94,17 @@ A built-in batch test runner (accessible via the **Test Runner** button) loads a
 
 ### AI Code Generation (Optional)
 
-The editor includes an AI prompt bar powered by the **Google Gemini API**. Type a natural-language description and press **GEN** to generate 6502 assembly automatically. Requires a valid `GEMINI_API_KEY` in `.env.local`.
+The editor includes an AI prompt bar powered by the **Google Gemini API**. Type a natural-language description and press **GEN** to generate 6502 assembly automatically. Requires a valid `GEMINI_API_KEY` in `.env.local`. The integration is a dependency-free call to the Gemini REST endpoint using the native `fetch` API — no SDK is bundled.
 
 ---
 
 ## Stack
 
-- [React 19](https://react.dev) + [TypeScript](https://www.typescriptlang.org)
-- [Vite 7](https://vitejs.dev)
+- [React 19](https://react.dev) + [TypeScript 7](https://www.typescriptlang.org)
+- [Vite 8](https://vitejs.dev)
 - [Tailwind CSS v4](https://tailwindcss.com)
-- [Google GenAI SDK](https://github.com/google-gemini/generative-ai-js) (optional)
 - [Lucide React](https://lucide.dev) (icons)
+- Google Gemini via the REST API (native `fetch`, no SDK dependency)
 
 ---
 
@@ -190,7 +190,7 @@ npm run build
 npm run preview
 ```
 
-Output is written to `dist/`. Chunks are split on: React/ReactDOM, Google GenAI SDK, and Lucide icons.
+Output is written to `dist/`. Chunks are split on: React/ReactDOM and Lucide icons.
 
 ---
 
