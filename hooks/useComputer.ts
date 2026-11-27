@@ -52,7 +52,12 @@ export function useComputer(): UseComputerReturn {
   const [error, setError] = useState<string | null>(null);
   const [loadedRomName, setLoadedRomName] = useState<string | null>(null);
   const [selectedExampleId, setSelectedExampleId] = useState(DEFAULT_EXAMPLE_ID);
-  const [audioEnabled, setAudioEnabled] = useState(false);
+  // TIA audio is on by default. The output only starts making sound after the
+  // first user gesture (browser autoplay policy), so enabling it here is safe.
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  useEffect(() => {
+    compRef.current.setTiaAudio(true);
+  }, []);
 
   const syncState = useCallback(() => {
     setState(compRef.current.getState());
@@ -287,6 +292,7 @@ export function useComputer(): UseComputerReturn {
           compRef.current.clock(); // handles WSYNC holds internally
         }
         executedCycles += compRef.current.getCycles() - startCycles;
+        compRef.current.flushAudio();
       }
 
       // Sync React state at reduced frequency (registers/among panels).

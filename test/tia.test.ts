@@ -501,3 +501,21 @@ describe('VDELBL', () => {
     expect(row(tia, 1)[2]).toBe(0x0A);
   });
 });
+
+describe('WSYNC at the line boundary', () => {
+  it('does not halt when the storing cycle was the last one of the line', () => {
+    const tia = new TIA();
+    stepN(tia, TOTAL);                 // beam just wrapped to hClock 0 of line 1
+    tia.write(REG.WSYNC, 0);
+    expect(tia.wsyncActive).toBe(false);
+  });
+
+  it('halts until the next line when written mid-line', () => {
+    const tia = new TIA();
+    stepN(tia, 3);
+    tia.write(REG.WSYNC, 0);
+    expect(tia.wsyncActive).toBe(true);
+    stepN(tia, TOTAL - 3);
+    expect(tia.wsyncActive).toBe(false);
+  });
+});

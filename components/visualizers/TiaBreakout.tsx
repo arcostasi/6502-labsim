@@ -248,8 +248,7 @@ export const TiaBreakout: React.FC<TiaBreakoutProps> = ({
         // tear-free. The display window is a FIXED number of scanlines,
         // independent of how many lines the current frame produced. Frames that
         // run longer are cropped, shorter ones are padded with black — so the
-        // picture never zooms or shifts when a game switches kernel (which is
-        // what Pitfall! does while jumping).
+        // picture never zooms or shifts when a game switches kernel.
         const presentLines = config?.format === 'PAL' ? PAL_PRESENT_LINES : NTSC_PRESENT_LINES;
         const activeStart = comp.getTiaActiveStartLine();
 
@@ -277,9 +276,8 @@ export const TiaBreakout: React.FC<TiaBreakoutProps> = ({
           scanline: intensity === 0 ? 0 : 0.18 + intensity * 0.12,
           showRaw: false,
           // Anchor the window to where active video actually begins. Games do not
-          // always emit the same vertical-blank length (Pitfall! drops one line
-          // while jumping on the surface), and a hardcoded offset would clip the
-          // first picture line whenever that happens.
+          // all emit the same vertical-blank length, and a hardcoded offset would
+          // clip the first picture line of those with a short VBLANK.
           cropTop: activeStart > 0
             ? activeStart
             : (config?.format === 'PAL' ? PAL_CROP_TOP : NTSC_CROP_TOP),

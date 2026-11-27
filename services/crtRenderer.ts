@@ -206,7 +206,7 @@ export class CrtRenderer {
   // Fixed number of scanlines the display window shows, set by fitTo(). This is
   // a property of the TV standard, NEVER of the current frame: tying it to the
   // per-frame line count would resize the canvas whenever a game switches
-  // kernel (e.g. Pitfall! while jumping), which reads as the picture zooming.
+  // kernel or emits an odd line count, which reads as the picture zooming.
   private presentLines = 0;
 
   constructor(canvas: HTMLCanvasElement) {

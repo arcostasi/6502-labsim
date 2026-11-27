@@ -103,6 +103,20 @@ Two independent channels (0 and 1).
 *   **AUDF0/1** (`$17/$18`): Frequency (5-bit divider).
 *   **AUDV0/1** (`$19/$1A`): Volume (4-bit).
 
+The audio clock is the color clock / 114 — two ticks per scanline (~31.4 kHz NTSC). Each channel divides it by `AUDF+1` (and by 3 more for AUDC 12–15), optionally gates it (div31 pattern or 5-bit poly), and produces either a toggled pure tone or a 4-, 5- or 9-bit polynomial sequence:
+
+| AUDC | Output | AUDC | Output |
+|---|---|---|---|
+| 0, 11 | constant high (AUDV = 4-bit DAC) | 8 | 9-bit poly (white noise) |
+| 1 | 4-bit poly | 9 | 5-bit poly |
+| 2 | div31-gated 4-bit poly | 10 | div31 pure tone |
+| 3 | 5-bit-gated 4-bit poly | 12, 13 | pure tone ÷6 |
+| 4, 5 | pure tone ÷2 | 14 | pure tone ÷93 |
+| 6 | pure tone ÷31 (18/13 duty) | 15 | 5-bit-gated tone ÷6 |
+| 7 | 5-bit-gated tone ÷2 | | |
+
+In the emulator, `services/tiaSound.ts` implements this model, and the TIA stamps each AUDx write with its color clock so the AudioWorklet replays it at the same emulated time.
+
 ---
 
 ## 6. Emulation Notes
@@ -113,4 +127,5 @@ Two independent channels (0 and 1).
 5.  **Write latency**: A store lands after the CPU has clocked the beam through its storing cycle, and some registers need extra color clocks before the new value reaches the picture: `GRP0/1` (with the VDEL shuffle), `ENAM0/1`, `ENABL`, `REFP0/1` and `VBLANK` take **1** clock, `PF0/1/2` take **2**. Colors, `NUSIZ`, `CTRLPF` and the strobes are immediate. Getting this wrong by a single clock smears the edges of 48-pixel kernels (score digits, the Activision logo).
 6.  **Reset latency**: A `RESPx` strobe in the visible area places the player's first pixel **5** clocks later; missiles and the ball **4**. Strobed during HBLANK, players land on column 3 and missiles/ball on column 2.
 7.  **VDELBL**: The ball's "old" enable latch is copied from `ENABL` when **`GRP1`** is written (alongside the player 0 shuffle), not when `ENABL` itself is written.
-8.  **CPU cycle accuracy**: Because the TIA is advanced per CPU cycle, the CPU must spend every internal cycle in place (indexed addressing fix-ups, stack pointer updates, the read-modify-write dummy write). Skipping one makes the next store hit the TIA 3 pixels early — `STA RESP0,X` would position sprites one CPU cycle to the left.
+8.  **WSYNC on the last cycle**: If the `STA WSYNC` write cycle is the last CPU cycle of a line, the next line has already started and the CPU does not halt. Halting there swallows a whole extra line (a 263-line frame).
+9.  **CPU cycle accuracy**: Because the TIA is advanced per CPU cycle, the CPU must spend every internal cycle in place (indexed addressing fix-ups, stack pointer updates, the read-modify-write dummy write). Skipping one makes the next store hit the TIA 3 pixels early — `STA RESP0,X` would position sprites one CPU cycle to the left.

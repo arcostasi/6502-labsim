@@ -178,8 +178,13 @@ export class Computer {
     this.tia.setConfig(config);
   }
 
-  public setTiaAudio(_enabled: boolean) {
-    this.tia.setAudioEnabled(_enabled);
+  public setTiaAudio(enabled: boolean) {
+    this.tia.setAudioEnabled(enabled);
+  }
+
+  /** Send pending TIA audio writes to the synthesiser (call after each run slice). */
+  public flushAudio() {
+    this.tia.flushAudio();
   }
 
   public writeTiaRegister(reg: number, value: number) {

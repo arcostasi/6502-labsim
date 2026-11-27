@@ -50,7 +50,7 @@ Load a `.bin` cartridge to switch into **Atari 2600 mode**:
 - Hardware register write latencies (GRPx/ENAx/REFPx/VBLANK +1 color clock, PF0–PF2 +2) and object reset latencies (players +5, missiles/ball +4), so 48-pixel kernels (score digits, Activision logo) and mid-line playfield changes land on the right pixel.
 - Two-player joystick input (keyboard-mapped).
 - RIOT 6532 RAM (128 B) and interval timer fully emulated.
-- **TIA audio** — channels 0/1 (AUDC/AUDF/AUDV) rendered via the Web Audio API in real time, including all 16 AUDC waveform modes.
+- **TIA audio** — a model of the two TIA sound channels (AUDF divider, 4/5/9-bit polynomial counters, div31/div3 prescalers — all 16 AUDC modes, including AUDC 0 as a 4-bit DAC for digitised sound), clocked at the real audio rate (two ticks per scanline, ~31.4 kHz). Every AUDC/AUDF/AUDV write is stamped with its emulated color clock and replayed by an **AudioWorklet** at that exact emulated time (~60 ms latency), box-filtered to the output rate with a DC blocker, so mid-frame register changes and sound effects match the hardware timing. Audio is **on by default**; because of the browser autoplay policy, sound starts on the first click or key press.
 - **Piano keyboard** — play musical notes (C4–B4 + accidentals) directly into TIA audio channel 0; shows the corresponding AUDC/AUDF/AUDV register writes live.
 
 #### MC6845 CRTC
@@ -126,6 +126,9 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 │   ├── tia.ts           # TIA (Atari 2600)
 │   ├── crtRenderer.ts   # CRT presentation (WebGL2 / Canvas 2D)
 │   ├── tiaRegisters.ts  # TIA register definitions
+│   ├── tiaSound.ts      # TIA sound generator (polys, dividers, AUDC modes)
+│   ├── tiaAudio.ts      # Web Audio output (AudioContext + worklet node)
+│   ├── tiaAudio.worklet.ts # AudioWorklet: replays timed register writes
 │   ├── riot.ts          # RIOT 6532
 │   ├── crtc6845.ts      # MC6845 CRTC
 │   ├── geminiService.ts # AI code generation
@@ -148,7 +151,7 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 ## Requirements
 
 - **Node.js 22.12+** (or 24+) — required by Vitest 5 and Vite 8
-- A modern browser (Chrome / Edge / Firefox — Web Audio API required for TIA audio)
+- A modern browser (Chrome / Edge / Firefox — Web Audio API with AudioWorklet required for TIA audio)
 
 ---
 
@@ -225,7 +228,7 @@ npm run test:watch
 npm run lint      # type-check with tsc
 ```
 
-The CPU suite (`cpuTiming.test.ts`) checks, for all 256 opcodes, that the peripherals receive exactly the cycles each instruction reports and that every store lands on its hardware cycle (e.g. `STA RESP0,X` on cycle 4). The TIA suite (`tia.test.ts`) locks the TIA timing and raw raster behaviour — 228 color clocks per line, 76 CPU cycles per line, the 3:1 color-clock/CPU ratio, WSYNC/VSYNC/VBLANK, variable frame height, mid-line register changes, object strobes (RESP/RESM/RESBL), HMOVE/HMCLR, reflection, NUSIZ copies, vertical delay, priority, score mode, collisions (including occluded objects that still collide), and register write latencies. When `tests/roms/pitfall.bin` is present, `pitfallAlignment.test.ts` also checks Harry's position, the pit ladder, and that the forest band renders mirror-symmetric. Assertions compare the **raw** raster (TIA color codes), never the post-processed CRT image.
+The CPU suite (`cpuTiming.test.ts`) checks, for all 256 opcodes, that the peripherals receive exactly the cycles each instruction reports and that every store lands on its hardware cycle (e.g. `STA RESP0,X` on cycle 4). The TIA suite (`tia.test.ts`) locks the TIA timing and raw raster behaviour — 228 color clocks per line, 76 CPU cycles per line, the 3:1 color-clock/CPU ratio, WSYNC/VSYNC/VBLANK, variable frame height, mid-line register changes, object strobes (RESP/RESM/RESBL), HMOVE/HMCLR, reflection, NUSIZ copies, vertical delay, priority, score mode, collisions (including occluded objects that still collide), register write latencies, and WSYNC at the line boundary. `tiaSound.test.ts` checks the period of every AUDC mode, the polynomial counters and the AUDV DAC mode. When `tests/roms/pitfall.bin` is present, `pitfallAlignment.test.ts` also checks Harry's position, the pit ladder, that the forest band renders mirror-symmetric, and that frames stay at 262 lines while Harry stands and jumps. Assertions compare the **raw** raster (TIA color codes), never the post-processed CRT image.
 
 ### CRT presentation
 

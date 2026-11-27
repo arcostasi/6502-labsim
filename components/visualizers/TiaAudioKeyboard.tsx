@@ -36,8 +36,8 @@ const BLACK_NOTES: NoteConfig[] = [
 ];
 
 const AUDIO_MODE = 12; // AUDC0 = 12 (div6 pure tone)
-const AUDIO_DIVISOR = 6; // matches AUDIO_MODE 12 in services/tia.ts
-const BASE_CLOCK = 31400; // NTSC base clock used in TIA audio
+const AUDIO_DIVISOR = 6; // AUDC 12 = pure tone /6 (see services/tiaSound.ts)
+const BASE_CLOCK = 31400; // TIA audio clock: color clock / 114 (~31.4 kHz NTSC)
 const DEFAULT_VOLUME = 15; // 0-15
 
 const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));

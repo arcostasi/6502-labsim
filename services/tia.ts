@@ -2,6 +2,7 @@
 // Based on the prototype implementation with NTSC/PAL support
 
 import { TiaState } from '../types';
+import { TiaAudioOutput } from './tiaAudio';
 
 // ============================================================================
 // PALETTES
@@ -206,9 +207,9 @@ export class TIA {
   private frameHeight = 0;
   // Scanline where active video began (VBLANK released) in the frame being
   // scanned, and the value published with the last completed frame. Games do
-  // not always use the same vertical-blank length — Pitfall! shortens it by one
-  // line while jumping on the surface — so the renderer anchors its window to
-  // THIS instead of a hardcoded line, otherwise the first picture line is clipped.
+  // not all use the same vertical-blank length, so the renderer anchors its
+  // window to THIS instead of a hardcoded line, otherwise the first picture
+  // line of a game with a short VBLANK is clipped.
   private activeStart = -1;
   private publishedActiveStart = -1;
   private palette: number[] = NTSC_PALETTE;
@@ -221,16 +222,12 @@ export class TIA {
   private debugLine = new Uint8Array(TOTAL_CLOCKS);   // color code per clock (0 in blank)
   private debugFlags = new Uint8Array(TOTAL_CLOCKS);  // bit0 HBLANK, bit1 VBLANK, bit2 VSYNC
 
-  // Audio (simple WebAudio output)
+  // Audio. Writes to AUDC/AUDF/AUDV are recorded with the color clock they
+  // happen at and flushed to the AudioWorklet (see tiaAudio.ts), which
+  // synthesises the sound at the same emulated time. Only created in a browser.
   private audioEnabled = false;
-  private audioContext: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
-  private audioFilter: BiquadFilterNode | null = null;
-  private audioGraphConnected = false;
-  private osc0: OscillatorNode | null = null;
-  private osc1: OscillatorNode | null = null;
-  private gain0: GainNode | null = null;
-  private gain1: GainNode | null = null;
+  private audioOut: TiaAudioOutput | null = null;
+  private audioEvents: number[] = [];
 
   // HMOVE blanking state - only active for current scanline after HMOVE strobe
   private hmoveBlankEnabled = false;
@@ -337,170 +334,44 @@ export class TIA {
 
     // Ensure correct region settings
     this.setRegion(this.isNTSC);
-    this.updateAudioFromRegs();
   }
 
   public setAudioEnabled(enabled: boolean) {
     this.audioEnabled = enabled;
+    this.audioEvents.length = 0;
     if (!enabled) {
-      this.stopAudio();
+      this.audioOut?.disable();
       return;
     }
-
-    if (!this.audioContext) {
-      this.audioContext = new AudioContext();
-    }
-
-    if (this.audioContext.state === 'suspended') {
-      void this.audioContext.resume();
-    }
-
-    if (!this.masterGain) {
-      this.masterGain = this.audioContext.createGain();
-      this.masterGain.gain.value = 0.5;
-    }
-
-    if (!this.audioFilter) {
-      this.audioFilter = this.audioContext.createBiquadFilter();
-      this.audioFilter.type = 'lowpass';
-      this.audioFilter.frequency.value = 3500;
-      this.audioFilter.Q.value = 0.3;
-    }
-
-    if (!this.audioGraphConnected) {
-      this.masterGain.connect(this.audioFilter);
-      this.audioFilter.connect(this.audioContext.destination);
-      this.audioGraphConnected = true;
-    }
-
-    if (!this.osc0 || !this.gain0) {
-      this.osc0 = this.audioContext.createOscillator();
-      this.gain0 = this.audioContext.createGain();
-      this.gain0.gain.value = 0;
-      this.osc0.connect(this.gain0);
-      this.gain0.connect(this.masterGain);
-      this.osc0.start();
-    }
-
-    if (!this.osc1 || !this.gain1) {
-      this.osc1 = this.audioContext.createOscillator();
-      this.gain1 = this.audioContext.createGain();
-      this.gain1.gain.value = 0;
-      this.osc1.connect(this.gain1);
-      this.gain1.connect(this.masterGain);
-      this.osc1.start();
-    }
-
-    this.updateAudioFromRegs();
+    if (!this.audioOut) this.audioOut = new TiaAudioOutput();
+    this.audioOut.setClockRate(this.colorClockHz());
+    this.audioOut.enable();
+    this.flushAudio();
   }
 
-  private stopAudio() {
-    if (this.osc0) {
-      this.osc0.stop();
-      this.osc0.disconnect();
-      this.osc0 = null;
+  /**
+   * Ship the audio writes recorded since the last flush, stamped up to the
+   * current color clock. Called once per emulated frame and by the run loop,
+   * so the worklet always knows how far emulated time has advanced.
+   */
+  flushAudio() {
+    if (!this.audioEnabled || !this.audioOut) return;
+    if (this.audioOut.takeSeedRequest()) {
+      // The synthesiser just (re)started with no register state: send the
+      // current values first. Pending writes that follow end on these same
+      // values, so the final state is right either way.
+      const t = this.audioEvents.length > 0 ? this.audioEvents[0] : this.clockCount;
+      this.audioEvents.unshift(
+        t, 0x15, this.AUDC0, t, 0x16, this.AUDC1, t, 0x17, this.AUDF0,
+        t, 0x18, this.AUDF1, t, 0x19, this.AUDV0, t, 0x1A, this.AUDV1,
+      );
     }
-    if (this.osc1) {
-      this.osc1.stop();
-      this.osc1.disconnect();
-      this.osc1 = null;
-    }
-    if (this.gain0) {
-      this.gain0.disconnect();
-      this.gain0 = null;
-    }
-    if (this.gain1) {
-      this.gain1.disconnect();
-      this.gain1 = null;
-    }
-    if (this.masterGain) {
-      this.masterGain.disconnect();
-      this.masterGain.gain.value = 0.18;
-    }
-    if (this.audioFilter) {
-      this.audioFilter.disconnect();
-      this.audioFilter = null;
-    }
-    this.audioGraphConnected = false;
+    this.audioOut.sendBatch(this.audioEvents, this.clockCount);
+    this.audioEvents.length = 0;
   }
 
-  // TIA audio control modes - maps AUDC to oscillator type
-  // Mode 0: Silent, 1: 4-bit poly, 2: div15->4bit, 3: 5bit->4bit poly
-  // Mode 4-5: div2 pure tone, 6-7: div31 pure, 8-9: 9-bit poly
-  // Mode 12-15: div6 pure tone
-  // We approximate with standard waveforms
-  private getWaveform(): OscillatorType {
-    // All modes use square wave for authentic Atari metallic sound
-    return 'square';
-  }
-
-  // Get the frequency divisor based on AUDC mode (real TIA behavior)
-  private getFrequencyDivisor(audc: number): number {
-    const mode = audc & 0x0F;
-    // Real TIA divisors - these create the characteristic low frequencies
-    switch (mode) {
-      case 0: return 1;     // Silent (muted by volume check)
-      case 1: return 15;    // 4-bit poly (div15)
-      case 2: return 465;   // div15 -> 4-bit poly (15*31)
-      case 3: return 465;   // 5-bit->4-bit poly
-      case 4: return 2;     // div2 pure tone
-      case 5: return 2;     // div2 pure tone
-      case 6: return 31;    // div31 pure tone
-      case 7: return 31;    // div31 pure tone
-      case 8: return 511;   // 9-bit poly
-      case 9: return 511;   // 9-bit poly
-      case 10: return 31;   // div31
-      case 11: return 31;   // div31
-      case 12: return 6;    // div6 pure tone
-      case 13: return 6;    // div6 pure tone
-      case 14: return 93;   // div6 -> div31 (6*31/2)
-      case 15: return 93;   // div6 -> div31
-      default: return 2;
-    }
-  }
-
-  private updateAudioFromRegs() {
-    if (!this.audioEnabled || !this.audioContext || !this.osc0 || !this.osc1 || !this.gain0 || !this.gain1 || !this.masterGain) {
-      return;
-    }
-
-    const ctxTime = this.audioContext.currentTime;
-    const vol0 = this.AUDV0 & 0x0F;
-    const vol1 = this.AUDV1 & 0x0F;
-    const audc0 = this.AUDC0 & 0x0F;
-    const audc1 = this.AUDC1 & 0x0F;
-
-    // Mute if both volumes are zero OR if control mode is 0 (silent)
-    const ch0Silent = vol0 === 0 || audc0 === 0;
-    const ch1Silent = vol1 === 0 || audc1 === 0;
-
-    if (ch0Silent && ch1Silent) {
-      this.gain0.gain.setTargetAtTime(0, ctxTime, 0.01);
-      this.gain1.gain.setTargetAtTime(0, ctxTime, 0.01);
-      this.masterGain.gain.setTargetAtTime(0, ctxTime, 0.01);
-      return;
-    }
-
-    // TIA clock is ~31kHz, frequency divider formula
-    const baseClock = this.isNTSC ? 31400 : 31200;
-
-    // Frequency calculation using mode-specific divisors (authentic TIA behavior)
-    const div0 = this.getFrequencyDivisor(audc0);
-    const div1 = this.getFrequencyDivisor(audc1);
-    const freq0 = ch0Silent ? 0 : baseClock / ((this.AUDF0 + 1) * div0);
-    const freq1 = ch1Silent ? 0 : baseClock / ((this.AUDF1 + 1) * div1);
-
-    this.osc0.type = this.getWaveform();
-    this.osc1.type = this.getWaveform();
-
-    // Use setTargetAtTime for smoother transitions (avoids clicks)
-    this.osc0.frequency.setTargetAtTime(Math.max(20, freq0), ctxTime, 0.005);
-    this.osc1.frequency.setTargetAtTime(Math.max(20, freq1), ctxTime, 0.005);
-
-    // INCREASED GAIN for louder audio
-    this.masterGain.gain.setTargetAtTime(0.4, ctxTime, 0.005);
-    this.gain0.gain.setTargetAtTime(ch0Silent ? 0 : (vol0 / 15) * 0.3, ctxTime, 0.005);
-    this.gain1.gain.setTargetAtTime(ch1Silent ? 0 : (vol1 / 15) * 0.3, ctxTime, 0.005);
+  private colorClockHz(): number {
+    return this.isNTSC ? 3579545 : 3546894;
   }
 
   setRegion(ntsc: boolean) {
@@ -508,7 +379,7 @@ export class TIA {
     this.palette = ntsc ? NTSC_PALETTE : PAL_PALETTE;
     this.rebuildPaletteLUT();
     this.rgbCacheDirty = true;
-    this.updateAudioFromRegs();
+    this.audioOut?.setClockRate(this.colorClockHz());
   }
 
   // Build the 128-entry RGB lookup table (TIA color code >> 1 -> 0x00RRGGBB).
@@ -631,6 +502,9 @@ export class TIA {
     if (reg === 0x2A && this.hClock < HBLANK_CLOCKS) {
       this.hmoveBlankEnabled = true;
     }
+    if (reg >= 0x15 && reg <= 0x1A && this.audioEnabled) {
+      this.audioEvents.push(this.clockCount, reg, value);
+    }
     const delay = WRITE_DELAY[reg];
     if (delay > 0) {
       this.pendingWrites.push({ due: this.clockCount + delay, reg, value });
@@ -643,6 +517,8 @@ export class TIA {
   // UI register editor, which pokes the TIA while the beam may be stopped.
   writeImmediate(addr: number, value: number) {
     this.applyWrite(addr, value);
+    const reg = addr & 0x3F;
+    if (reg >= 0x15 && reg <= 0x1A && this.audioEnabled) this.audioOut?.sendWrite(reg, value);
   }
 
   private applyDueWrites() {
@@ -725,7 +601,15 @@ export class TIA {
       case 0x01: // VBLANK
         this.VBLANK = value;
         break;
-      case 0x02: this.WSYNC = 1; this.wsyncActive = true; break;
+      case 0x02:
+        // WSYNC halts the CPU until the start of the next line. The write is
+        // applied once the beam has advanced through the storing cycle, so
+        // hClock === 0 means that cycle was the LAST one of the previous line:
+        // the next line has already begun and there is nothing to wait for.
+        // Halting here would swallow a whole extra line (Pitfall! produced
+        // 263-line frames while Harry stood still, 262 while jumping).
+        if (this.hClock !== 0) { this.WSYNC = 1; this.wsyncActive = true; }
+        break;
       case 0x03: this.RSYNC = value; this.hClock = 0; break;
       case 0x04: this.NUSIZ0 = value; break;
       case 0x05: this.NUSIZ1 = value; break;
@@ -814,9 +698,6 @@ export class TIA {
         break;
     }
 
-    if (reg >= 0x15 && reg <= 0x1A) {
-      this.updateAudioFromRegs();
-    }
   }
 
   // ============================================================================
@@ -864,6 +745,7 @@ export class TIA {
     this.publishedActiveStart = this.activeStart;
     this.rgbCacheDirty = true;
     this.readyToDraw = true;
+    this.flushAudio();
   }
 
   // Scanline where active video began in the last published frame, or -1 if the
@@ -884,8 +766,7 @@ export class TIA {
   // scanline still fits the buffer. VBLANK does NOT exclude the row: a blanked
   // line still occupies its vertical slot (written black), exactly as a TV
   // positions lines by elapsed time since VSYNC. Skipping blanked lines instead
-  // shifts the whole picture up whenever a game blanks one extra line — that is
-  // what made Pitfall!'s scenery lose a line while jumping.
+  // shifts the whole picture up whenever a game blanks one extra line.
   private isRasterClock(): boolean {
     return this.hClock >= HBLANK_CLOCKS && this.hClock < TOTAL_CLOCKS &&
       this.scanline < MAX_VISIBLE_LINES;

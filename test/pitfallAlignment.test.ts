@@ -122,4 +122,24 @@ describe.skipIf(!existsSync(ROM))('Pitfall! sprite/playfield alignment', () => {
     expect(raw[105 * w + 39]).toBe(trunk);
     expect(raw[105 * w + 40]).not.toBe(trunk);
   });
+
+  it('keeps a constant 262-line frame while Harry stands and jumps', () => {
+    // A kernel line whose STA WSYNC lands on the very last CPU cycle of the
+    // line must not lose the next line. Getting it wrong made standing frames
+    // one line taller than jumping ones, so the ground visibly shrank on jumps.
+    const comp = new Computer();
+    comp.loadCartridge(new Uint8Array(readFileSync(ROM)));
+    for (let i = 0; i < 200; i++) runFrame(comp);
+    const heights = new Set<number>();
+    for (let f = 0; f < 50; f++) {
+      if (f === 0) comp.setJoystickState(0, 'RIGHT', true);
+      if (f === 6) comp.setJoystickState(0, 'RIGHT', false);
+      if (f === 12) comp.setJoystickState(0, 'FIRE', true);
+      if (f === 16) comp.setJoystickState(0, 'FIRE', false);
+      runFrame(comp);
+      heights.add(comp.getTiaFrameHeight());
+    }
+    // Lines between the end of VSYNC and the next VSYNC: 262 - 3.
+    expect([...heights]).toEqual([259]);
+  });
 });
