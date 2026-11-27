@@ -326,12 +326,15 @@ export function useComputer(): UseComputerReturn {
       targetCycles = Math.floor((elapsed * clockSpeed) / 1000);
       let cyclesToRun = targetCycles - executedCycles;
 
-      // More aggressive catch-up limit for precision mode
-      const maxCatchUp = Math.ceil(clockSpeed / 30); // ~2 frames
+      // After a stall (slow frame, GC, background tab) run at most ~2 frames
+      // of backlog and drop the rest. The backlog is dropped by moving the
+      // executed-cycle count up to the clock, as the Atari loop does. (Moving
+      // startTime instead left executedCycles far ahead of the new target, and
+      // the machine froze for as long as it had already been running.)
+      const maxCatchUp = Math.ceil(clockSpeed / 30);
       if (cyclesToRun > maxCatchUp) {
-        startTime = now - (maxCatchUp * 1000 / clockSpeed);
-        targetCycles = Math.floor(((now - startTime) * clockSpeed) / 1000);
-        cyclesToRun = targetCycles - executedCycles;
+        executedCycles = targetCycles - maxCatchUp;
+        cyclesToRun = maxCatchUp;
       }
 
       if (cyclesToRun > 0) {
