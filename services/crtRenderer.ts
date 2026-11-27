@@ -40,7 +40,10 @@ export const DEFAULT_CRT_OPTIONS: CrtOptions = {
   // as smearing/trails on the 2600's high-contrast art. A short tau keeps the
   // slight glow of a CRT without visible trails.
   phosphorTau: 0.005,
-  composite: true,
+  // Off by default: the approximation blends 18% of the left/right neighbours
+  // into every pixel, which draws a 1-pixel halo ("shadow") beside every
+  // high-contrast edge — very visible on the 2600's score digits and text.
+  composite: false,
   gamma: 1.0,
   showRaw: false,
   cropLeft: 8,        // the leftmost 8 clocks are the HMOVE comb / hidden area

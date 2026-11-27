@@ -10,7 +10,7 @@ Features a built-in 2-pass assembler, real-time bus visualization, emulation of 
 
 ### CPU & Assembler
 
-- **Full MOS 6502 emulation** — all 56 standard opcodes across all 13 addressing modes, accurate cycle counting, decimal (BCD) mode, hardware interrupts (NMI / IRQ / RESET), and known hardware quirks (page-crossing penalty, indirect-JMP bug, read-modify-write dummy writes).
+- **Full MOS 6502 emulation** — all 56 standard opcodes across all 13 addressing modes, cycle-accurate bus timing (every one of the 256 opcodes has its exact cycle count, and internal/dummy cycles are spent in place so each read and write lands on its real cycle — essential for Atari 2600 beam racing), decimal (BCD) mode, hardware interrupts (NMI / IRQ / RESET), and known hardware quirks (page-crossing penalty, indirect-JMP bug, read-modify-write dummy writes).
 - **Undocumented (illegal) opcodes** — ALR, ANC, ANE, ARR, DCP, ISC, LAS, LAX, LXA, RLA, RRA, SAX, SBX, SHA, SHX, SHY, SLO, SRE, TAS, XAA.
 - **Built-in 2-pass assembler** — supports standard mnemonics, labels, `.ORG`, `.BYTE`, decimal / hexadecimal / binary literals, and Ben Eater–style syntax. Errors are highlighted inline in the editor.
 - **Active-line highlighting** — the editor tracks the current PC and highlights the executing instruction in real time.
@@ -47,6 +47,7 @@ Load a `.bin` cartridge to switch into **Atari 2600 mode**:
 - Full-resolution NTSC (262 scanlines) and PAL (312 scanlines) frame rendering on an HTML5 canvas at 60 fps.
 - All TIA objects: two players (sprite), two missiles, one ball, and the playfield (PF0/PF1/PF2).
 - HMOVE, VBLANK, WSYNC, collision detection, and color/difficulty/select/reset console switches.
+- Hardware register write latencies (GRPx/ENAx/REFPx/VBLANK +1 color clock, PF0–PF2 +2) and object reset latencies (players +5, missiles/ball +4), so 48-pixel kernels (score digits, Activision logo) and mid-line playfield changes land on the right pixel.
 - Two-player joystick input (keyboard-mapped).
 - RIOT 6532 RAM (128 B) and interval timer fully emulated.
 - **TIA audio** — channels 0/1 (AUDC/AUDF/AUDV) rendered via the Web Audio API in real time, including all 16 AUDC waveform modes.
@@ -224,11 +225,11 @@ npm run test:watch
 npm run lint      # type-check with tsc
 ```
 
-They lock the TIA timing and raw raster behaviour — 228 color clocks per line, 76 CPU cycles per line, the 3:1 color-clock/CPU ratio, WSYNC/VSYNC/VBLANK, variable frame height, mid-line register changes, object strobes (RESP/RESM/RESBL), HMOVE/HMCLR, reflection, NUSIZ copies, vertical delay, priority, score mode, and collisions (including occluded objects that still collide). Assertions compare the **raw** raster (TIA color codes), never the post-processed CRT image.
+The CPU suite (`cpuTiming.test.ts`) checks, for all 256 opcodes, that the peripherals receive exactly the cycles each instruction reports and that every store lands on its hardware cycle (e.g. `STA RESP0,X` on cycle 4). The TIA suite (`tia.test.ts`) locks the TIA timing and raw raster behaviour — 228 color clocks per line, 76 CPU cycles per line, the 3:1 color-clock/CPU ratio, WSYNC/VSYNC/VBLANK, variable frame height, mid-line register changes, object strobes (RESP/RESM/RESBL), HMOVE/HMCLR, reflection, NUSIZ copies, vertical delay, priority, score mode, collisions (including occluded objects that still collide), and register write latencies. When `tests/roms/pitfall.bin` is present, `pitfallAlignment.test.ts` also checks Harry's position, the pit ladder, and that the forest band renders mirror-symmetric. Assertions compare the **raw** raster (TIA color codes), never the post-processed CRT image.
 
 ### CRT presentation
 
-Video presentation is fully decoupled from the emulation core (`services/crtRenderer.ts`). The renderer consumes the TIA raw raster (one color code per visible clock) plus the palette LUT and applies, on the GPU when available: palette lookup, an optional fast composite pass, a beam/scanline profile computed in **source-line space** (stable at any canvas size), phosphor persistence (exponential decay in linear RGB), and gamma. It uses **WebGL2** with a **Canvas 2D fallback**, and sizes the backing buffer by `devicePixelRatio`. No CRT effect ever alters emulation state.
+Video presentation is fully decoupled from the emulation core (`services/crtRenderer.ts`). The renderer consumes the TIA raw raster (one color code per visible clock) plus the palette LUT and applies, on the GPU when available: palette lookup, an optional fast composite pass (off by default — it adds a 1-pixel halo beside sharp edges), a beam/scanline profile computed in **source-line space** (stable at any canvas size), phosphor persistence (exponential decay in linear RGB), and gamma. It uses **WebGL2** with a **Canvas 2D fallback**, and sizes the backing buffer by `devicePixelRatio`. No CRT effect ever alters emulation state.
 
 ---
 

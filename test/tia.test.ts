@@ -232,11 +232,11 @@ describe('mid-scanline register changes', () => {
 // ---------------------------------------------------------------------------
 
 describe('object strobe positioning', () => {
-  it('RESP0 places the player after the measured reset latency (8 clocks)', () => {
+  it('RESP0 places the player after the hardware reset latency (5 clocks)', () => {
     const tia = new TIA();
     tia.write(REG.GRP0, 0xFF);
     tia.write(REG.COLUP0, 0x0E);
-    renderLineWithStrobe(tia, 20, () => tia.write(REG.RESP0, 0)); // strobe at x20 -> pos 28
+    renderLineWithStrobe(tia, 23, () => tia.write(REG.RESP0, 0)); // strobe at x23 -> pos 28
     const r = row(tia, 0);
     expect(r[27]).toBe(0x00);
     expect(r[28]).toBe(0x0E);
@@ -275,7 +275,7 @@ describe('object strobe positioning', () => {
     const tia = new TIA();
     tia.write(REG.GRP0, 0xFF);
     tia.write(REG.COLUP0, 0x0E);
-    renderLineWithStrobe(tia, 50, () => tia.write(REG.RESP0, 0)); // pos 58
+    renderLineWithStrobe(tia, 53, () => tia.write(REG.RESP0, 0)); // pos 58
     const r = row(tia, 0);
     expect(r[58]).toBe(0x0E);
     expect(r[65]).toBe(0x0E);
@@ -288,7 +288,7 @@ describe('HMOVE / HMCLR', () => {
     tia.write(REG.GRP0, 0xFF);
     tia.write(REG.COLUP0, 0x0E);
     // Line 0: place player at pos 28.
-    renderLineWithStrobe(tia, 20, () => tia.write(REG.RESP0, 0));
+    renderLineWithStrobe(tia, 23, () => tia.write(REG.RESP0, 0));
     // Line 1: during HBLANK set HMP0 = +7 (0x70 -> move left by 7) then HMOVE.
     tia.write(REG.HMP0, 0x70);
     tia.write(REG.HMOVE, 0);
@@ -305,7 +305,7 @@ describe('HMOVE / HMCLR', () => {
     const tia = new TIA();
     tia.write(REG.GRP0, 0xFF);
     tia.write(REG.COLUP0, 0x0E);
-    renderLineWithStrobe(tia, 20, () => tia.write(REG.RESP0, 0)); // pos 28
+    renderLineWithStrobe(tia, 23, () => tia.write(REG.RESP0, 0)); // pos 28
     tia.write(REG.HMP0, 0x70);
     tia.write(REG.HMCLR, 0);   // clear motion
     tia.write(REG.HMOVE, 0);   // no movement expected
@@ -325,7 +325,7 @@ describe('player reflection', () => {
     const a = new TIA();
     a.write(REG.GRP0, 0x80);
     a.write(REG.COLUP0, 0x0E);
-    renderLineWithStrobe(a, 20, () => a.write(REG.RESP0, 0)); // pos 28
+    renderLineWithStrobe(a, 23, () => a.write(REG.RESP0, 0)); // pos 28
     expect(row(a, 0)[28]).toBe(0x0E);
     expect(row(a, 0)[35]).toBe(0x00);
 
@@ -334,7 +334,7 @@ describe('player reflection', () => {
     b.write(REG.GRP0, 0x80);
     b.write(REG.COLUP0, 0x0E);
     b.write(REG.REFP0, 0x08);
-    renderLineWithStrobe(b, 20, () => b.write(REG.RESP0, 0));
+    renderLineWithStrobe(b, 23, () => b.write(REG.RESP0, 0));
     expect(row(b, 0)[35]).toBe(0x0E);
     expect(row(b, 0)[28]).toBe(0x00);
   });
@@ -346,7 +346,7 @@ describe('NUSIZ copies', () => {
     tia.write(REG.NUSIZ0, 0x01);   // two copies, 16 apart
     tia.write(REG.GRP0, 0xFF);
     tia.write(REG.COLUP0, 0x0E);
-    renderLineWithStrobe(tia, 20, () => tia.write(REG.RESP0, 0)); // pos 28
+    renderLineWithStrobe(tia, 23, () => tia.write(REG.RESP0, 0)); // pos 28
     const r = row(tia, 0);
     expect(r[28]).toBe(0x0E);       // copy 1
     expect(r[44]).toBe(0x0E);       // copy 2 (28 + 16)
@@ -363,7 +363,7 @@ describe('vertical delay', () => {
     tia.write(REG.VDELP0, 0x01);    // player uses OLD latch
     tia.write(REG.GRP1, 0x00);      // writing GRP1 latches grp0Old = current GRP0 (0xFF)
     tia.write(REG.GRP0, 0x00);      // new GRP0 now empty, but delayed latch is 0xFF
-    renderLineWithStrobe(tia, 20, () => tia.write(REG.RESP0, 0)); // pos 28
+    renderLineWithStrobe(tia, 23, () => tia.write(REG.RESP0, 0)); // pos 28
     expect(row(tia, 0)[28]).toBe(0x0E); // visible via delayed latch
   });
 });
@@ -381,7 +381,7 @@ describe('priority and score mode', () => {
       tia.write(REG.COLUP0, 0x0E);
       tia.write(REG.GRP0, 0xFF);
       tia.write(REG.CTRLPF, ctrlpf);
-      renderLineWithStrobe(tia, 0, () => tia.write(REG.RESP0, 0)); // pos 8 (player x8..15)
+      renderLineWithStrobe(tia, 0, () => tia.write(REG.RESP0, 0)); // pos 5 (player x5..12)
       return row(tia, 0);
     };
     expect(mk(0x00)[10]).toBe(0x0E);  // player wins
@@ -447,5 +447,57 @@ describe('raw raster output', () => {
     expect(row(tia, 0)[0]).toBe(0x1A); // 0x1B & 0xFE
     // Palette LUT is a separate concern (renderer), 128 entries.
     expect(tia.getPaletteRGB().length).toBe(128);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Register write latency (hardware: GRPx/ENAx/REFPx +1 clock, PFx +2 clocks)
+// ---------------------------------------------------------------------------
+
+describe('register write latency', () => {
+  it('a GRP0 write reaches the output one clock after the write', () => {
+    const tia = new TIA();
+    tia.write(REG.COLUP0, 0x0E);
+    tia.write(REG.RESP0, 0);            // HBLANK strobe -> player at x3..10
+    // Write lands while the beam is about to draw x5: x5 is still the old
+    // (empty) graphic, x6 onwards shows the new one.
+    renderLineWithStrobe(tia, 5, () => tia.write(REG.GRP0, 0xFF));
+    const r = row(tia, 0);
+    expect(r[5]).toBe(0x00);
+    expect(r[6]).toBe(0x0E);
+    expect(r[10]).toBe(0x0E);
+  });
+
+  it('a PF1 write reaches the output two clocks after the write', () => {
+    const tia = new TIA();
+    tia.write(REG.COLUPF, 0x44);
+    renderLineWithStrobe(tia, 20, () => tia.write(REG.PF1, 0xFF)); // PF1 covers x16..47
+    const r = row(tia, 0);
+    expect(r[21]).toBe(0x00);
+    expect(r[22]).toBe(0x44);
+    expect(r[47]).toBe(0x44);
+  });
+
+  it('colour registers still change on the very next clock', () => {
+    const tia = new TIA();
+    renderLineWithStrobe(tia, 30, () => tia.write(REG.COLUBK, 0x86));
+    const r = row(tia, 0);
+    expect(r[29]).toBe(0x00);
+    expect(r[30]).toBe(0x86);
+  });
+});
+
+describe('VDELBL', () => {
+  it('shows the old ENABL until GRP1 is written (not when ENABL itself is)', () => {
+    const tia = new TIA();
+    tia.write(REG.COLUPF, 0x0A);
+    tia.write(0x27, 1);                 // VDELBL on
+    tia.write(REG.RESBL, 0);            // ball at x2
+    tia.write(REG.ENABL, 0x02);
+    stepN(tia, TOTAL);
+    expect(row(tia, 0)[2]).toBe(0x00);  // still the old (disabled) latch
+    tia.write(REG.GRP1, 0);             // GRP1 copies ENABL into the old latch
+    stepN(tia, TOTAL);
+    expect(row(tia, 1)[2]).toBe(0x0A);
   });
 });

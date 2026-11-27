@@ -37,38 +37,30 @@ export const OPCODE_NAMES: Record<number, string> = {
   0xEA: "NOP", 0x00: "BRK"
 };
 
-// Cycle counts for standard 6502 instructions
-export const OPCODE_CYCLES: Record<number, number> = {
-  0xA9: 2, 0xA5: 3, 0xAD: 4, 0xBD: 4, 0xB9: 4, 0xA1: 6, 0xB1: 5, // LDA
-  0xA2: 2, 0xA6: 3, 0xAE: 4, 0xB6: 4, 0xBE: 4, // LDX
-  0xA0: 2, 0xA4: 3, 0xAC: 4, 0xB4: 4, 0xBC: 4, // LDY
-  0x85: 3, 0x8D: 4, 0x9D: 5, 0x99: 5, 0x81: 6, 0x91: 6, 0x95: 4, // STA
-  0x86: 3, 0x8E: 4, 0x96: 4, // STX
-  0x84: 3, 0x8C: 4, 0x94: 4, // STY
-  0x4C: 3, 0x6C: 5, // JMP
-  0x20: 6, 0x60: 6, 0x40: 6, // JSR, RTS, RTI
-  0xD0: 2, 0xF0: 2, 0x10: 2, 0x30: 2, 0x90: 2, 0xB0: 2, 0x50: 2, 0x70: 2, // Branches
-  0xE8: 2, 0xC8: 2, 0xCA: 2, 0x88: 2, // INX, INY, DEX, DEY
-  0xE6: 5, 0xEE: 6, 0xF6: 6, 0xFE: 7, // INC
-  0xC6: 5, 0xCE: 6, 0xD6: 6, 0xDE: 7, // DEC
-  0xA8: 2, 0xAA: 2, 0x98: 2, 0x8A: 2, 0x9A: 2, 0xBA: 2, // Transfers
-  0x48: 3, 0x68: 4, 0x08: 3, 0x28: 4, // Stack
-  0x18: 2, 0x38: 2, 0x58: 2, 0x78: 2, 0xB8: 2, 0xD8: 2, 0xF8: 2, // Flags
-  0x09: 2, 0x05: 3, 0x0D: 4, // ORA
-  0x29: 2, 0x25: 3, 0x2D: 4, // AND
-  0x49: 2, 0x45: 3, 0x4D: 4, // EOR
-  0x69: 2, 0x65: 3, 0x6D: 4, // ADC
-  0xE9: 2, 0xE5: 3, 0xED: 4, // SBC
-  0xC9: 2, 0xC5: 3, 0xCD: 4, // CMP
-  0xE0: 2, 0xE4: 3, 0xEC: 4, // CPX
-  0xC0: 2, 0xC4: 3, 0xCC: 4, // CPY
-  0x0A: 2, 0x06: 5, 0x0E: 6, // ASL
-  0x4A: 2, 0x46: 5, 0x4E: 6, // LSR
-  0x2A: 2, 0x26: 5, 0x2E: 6, // ROL
-  0x6A: 2, 0x66: 5, 0x6E: 6, // ROR
-  0x24: 3, 0x2C: 4, // BIT
-  0xEA: 2, 0x00: 7 // NOP, BRK
-};
+// Base cycle count of every NMOS 6502 opcode (documented and undocumented).
+// Page-crossing and branch-taken penalties are added at execution time.
+// Every opcode MUST be listed: the peripheral clock (TIA/RIOT in Atari mode)
+// is advanced by exactly this amount, so a wrong entry shifts the beam.
+// prettier-ignore
+export const OPCODE_CYCLES: readonly number[] = [
+// 0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F
+   7, 6, 2, 8, 3, 3, 5, 5, 3, 2, 2, 2, 4, 4, 6, 6, // 0
+   2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 1
+   6, 6, 2, 8, 3, 3, 5, 5, 4, 2, 2, 2, 4, 4, 6, 6, // 2
+   2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 3
+   6, 6, 2, 8, 3, 3, 5, 5, 3, 2, 2, 2, 3, 4, 6, 6, // 4
+   2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 5
+   6, 6, 2, 8, 3, 3, 5, 5, 4, 2, 2, 2, 5, 4, 6, 6, // 6
+   2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // 7
+   2, 6, 2, 6, 3, 3, 3, 3, 2, 2, 2, 2, 4, 4, 4, 4, // 8
+   2, 6, 2, 6, 4, 4, 4, 4, 2, 5, 2, 5, 5, 5, 5, 5, // 9
+   2, 6, 2, 6, 3, 3, 3, 3, 2, 2, 2, 2, 4, 4, 4, 4, // A
+   2, 5, 2, 5, 4, 4, 4, 4, 2, 4, 2, 4, 4, 4, 4, 4, // B
+   2, 6, 2, 8, 3, 3, 5, 5, 2, 2, 2, 2, 4, 4, 6, 6, // C
+   2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // D
+   2, 6, 2, 8, 3, 3, 5, 5, 2, 2, 2, 2, 4, 4, 6, 6, // E
+   2, 5, 2, 8, 4, 4, 6, 6, 2, 4, 2, 7, 4, 4, 7, 7, // F
+];
 
 export interface BusInterface {
   read(addr: number): number;
@@ -115,6 +107,26 @@ export class CPU6502 {
     this.instrCycles++;
     this.cycleHook(1);
     this.bus.write(addr, val);
+  }
+
+  // Internal cycle (index add, stack pointer update, dummy fetch). It consumes
+  // a CPU cycle — advancing the peripherals — without touching the bus, so the
+  // accesses that follow land on their real cycle. Skipping these made every
+  // indexed store hit the TIA 3 color clocks early (e.g. STA RESP0,X).
+  private idle(): void {
+    this.instrCycles++;
+    this.cycleHook(1);
+  }
+
+  // Read-modify-write: read, write the ORIGINAL value back (the NMOS 6502's
+  // dummy write), then write the result. The final write lands on the
+  // instruction's last cycle, as on hardware.
+  private rmw(addr: number, op: (v: number) => number): number {
+    const old = this.rd(addr);
+    this.wr(addr, old);
+    const v = op(old) & 0xFF;
+    this.wr(addr, v);
+    return v;
   }
 
   private getInitialRegisters(): CpuRegisters {
@@ -178,39 +190,54 @@ export class CPU6502 {
   }
 
   private addrZpX(): number {
-    return (this.getByte() + this.registers.x) & 0xFF;
+    const base = this.getByte();
+    this.idle(); // dummy read of the unindexed zero-page address
+    return (base + this.registers.x) & 0xFF;
   }
 
   private addrZpY(): number {
-    return (this.getByte() + this.registers.y) & 0xFF;
+    const base = this.getByte();
+    this.idle();
+    return (base + this.registers.y) & 0xFF;
   }
 
   private addrAbs(): number {
     return this.getWord();
   }
 
+  // Store / read-modify-write form: always spends the fix-up cycle.
   private addrAbsX(): number {
-    return (this.getWord() + this.registers.x) & 0xFFFF;
+    const addr = (this.getWord() + this.registers.x) & 0xFFFF;
+    this.idle();
+    return addr;
   }
 
   private addrAbsY(): number {
-    return (this.getWord() + this.registers.y) & 0xFFFF;
+    const addr = (this.getWord() + this.registers.y) & 0xFFFF;
+    this.idle();
+    return addr;
   }
 
   private addrAbsXWithPageCross(): { addr: number; pageCrossed: boolean } {
     const base = this.getWord();
     const addr = (base + this.registers.x) & 0xFFFF;
-    return { addr, pageCrossed: (base & 0xFF00) !== (addr & 0xFF00) };
+    const pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
+    if (pageCrossed) this.idle(); // read from the wrong page, then the real one
+    return { addr, pageCrossed };
   }
 
   private addrAbsYWithPageCross(): { addr: number; pageCrossed: boolean } {
     const base = this.getWord();
     const addr = (base + this.registers.y) & 0xFFFF;
-    return { addr, pageCrossed: (base & 0xFF00) !== (addr & 0xFF00) };
+    const pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
+    if (pageCrossed) this.idle();
+    return { addr, pageCrossed };
   }
 
   private addrIndX(): number {
-    const zp = (this.getByte() + this.registers.x) & 0xFF;
+    const base = this.getByte();
+    this.idle(); // dummy read while X is added
+    const zp = (base + this.registers.x) & 0xFF;
     const lo = this.rd(zp);
     const hi = this.rd((zp + 1) & 0xFF);
     return (hi << 8) | lo;
@@ -220,6 +247,7 @@ export class CPU6502 {
     const zp = this.getByte();
     const lo = this.rd(zp);
     const hi = this.rd((zp + 1) & 0xFF);
+    this.idle(); // store / RMW form: always spends the fix-up cycle
     return (((hi << 8) | lo) + this.registers.y) & 0xFFFF;
   }
 
@@ -229,7 +257,9 @@ export class CPU6502 {
     const hi = this.rd((zp + 1) & 0xFF);
     const base = (hi << 8) | lo;
     const addr = (base + this.registers.y) & 0xFFFF;
-    return { addr, pageCrossed: (base & 0xFF00) !== (addr & 0xFF00) };
+    const pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
+    if (pageCrossed) this.idle();
+    return { addr, pageCrossed };
   }
 
   // eslint-disable-next-line sonarjs/cognitive-complexity
@@ -240,7 +270,7 @@ export class CPU6502 {
     this.lastInstruction = OPCODE_NAMES[opcode] || `OP ${opcode.toString(16).toUpperCase()}`;
     this.registers.pc++;
 
-    const cycles = OPCODE_CYCLES[opcode] || 2;
+    const cycles = OPCODE_CYCLES[opcode];
     let extraCycles = 0;
 
     // eslint-disable-next-line sonarjs/max-switch-cases
@@ -328,19 +358,25 @@ export class CPU6502 {
 
       // JSR / RTS / RTI
       case 0x20: {
-        const tgt = this.addrAbs();
-        this.push((this.registers.pc - 1) >> 8);
-        this.push((this.registers.pc - 1) & 0xFF);
-        this.registers.pc = tgt;
+        // opcode, low byte, internal, push PCH, push PCL, high byte. PC points
+        // at the high byte while it is pushed (return address - 1).
+        const lo = this.getByte();
+        this.idle();
+        this.push(this.registers.pc >> 8);
+        this.push(this.registers.pc & 0xFF);
+        const hi = this.rd(this.registers.pc);
+        this.registers.pc = (hi << 8) | lo;
         break;
       }
       case 0x60: {
+        this.idle(); this.idle(); // dummy fetch, stack pointer increment
         const lo = this.pop();
         const hi = this.pop();
         this.registers.pc = ((hi << 8) | lo) + 1;
         break;
       }
       case 0x40: {
+        this.idle(); this.idle();
         const flags = this.pop();
         this.registers.flags.C = !!(flags & 0x01);
         this.registers.flags.Z = !!(flags & 0x02);
@@ -443,16 +479,16 @@ export class CPU6502 {
       case 0x88: this.registers.y = (this.registers.y - 1) & 0xFF; this.setZN(this.registers.y); break;
 
       // INC Memory
-      case 0xE6: { const addr = this.addrZp(); let v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
-      case 0xF6: { const addr = this.addrZpX(); let v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
-      case 0xEE: { const addr = this.addrAbs(); let v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
-      case 0xFE: { const addr = this.addrAbsX(); let v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
+      case 0xE6: { const addr = this.addrZp(); const v = this.rmw(addr, x => x + 1); this.setZN(v); break; }
+      case 0xF6: { const addr = this.addrZpX(); const v = this.rmw(addr, x => x + 1); this.setZN(v); break; }
+      case 0xEE: { const addr = this.addrAbs(); const v = this.rmw(addr, x => x + 1); this.setZN(v); break; }
+      case 0xFE: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => x + 1); this.setZN(v); break; }
 
       // DEC Memory
-      case 0xC6: { const addr = this.addrZp(); let v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
-      case 0xD6: { const addr = this.addrZpX(); let v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
-      case 0xCE: { const addr = this.addrAbs(); let v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
-      case 0xDE: { const addr = this.addrAbsX(); let v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.setZN(v); break; }
+      case 0xC6: { const addr = this.addrZp(); const v = this.rmw(addr, x => x - 1); this.setZN(v); break; }
+      case 0xD6: { const addr = this.addrZpX(); const v = this.rmw(addr, x => x - 1); this.setZN(v); break; }
+      case 0xCE: { const addr = this.addrAbs(); const v = this.rmw(addr, x => x - 1); this.setZN(v); break; }
+      case 0xDE: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => x - 1); this.setZN(v); break; }
 
       // Transfers
       case 0xAA: this.registers.x = this.registers.a; this.setZN(this.registers.x); break;
@@ -463,8 +499,8 @@ export class CPU6502 {
       case 0xBA: this.registers.x = this.registers.sp; this.setZN(this.registers.x); break;
 
       // Stack
-      case 0x48: this.push(this.registers.a); break;
-      case 0x68: this.registers.a = this.pop(); this.setZN(this.registers.a); break;
+      case 0x48: this.idle(); this.push(this.registers.a); break;
+      case 0x68: this.idle(); this.idle(); this.registers.a = this.pop(); this.setZN(this.registers.a); break;
       case 0x08: {
         let p = 0x20; // Bit 5 always set
         if (this.registers.flags.C) p |= 0x01;
@@ -474,10 +510,12 @@ export class CPU6502 {
         p |= 0x10; // B flag set on PHP
         if (this.registers.flags.V) p |= 0x40;
         if (this.registers.flags.N) p |= 0x80;
+        this.idle();
         this.push(p);
         break;
       }
       case 0x28: {
+        this.idle(); this.idle();
         const p = this.pop();
         this.registers.flags.C = !!(p & 0x01);
         this.registers.flags.Z = !!(p & 0x02);
@@ -659,31 +697,31 @@ export class CPU6502 {
 
       // ASL
       case 0x0A: this.registers.a = this.asl(this.registers.a); break;
-      case 0x06: { const addr = this.addrZp(); this.wr(addr, this.asl(this.rd(addr))); break; }
-      case 0x16: { const addr = this.addrZpX(); this.wr(addr, this.asl(this.rd(addr))); break; }
-      case 0x0E: { const addr = this.addrAbs(); this.wr(addr, this.asl(this.rd(addr))); break; }
-      case 0x1E: { const addr = this.addrAbsX(); this.wr(addr, this.asl(this.rd(addr))); break; }
+      case 0x06: { const addr = this.addrZp(); this.rmw(addr, v => this.asl(v)); break; }
+      case 0x16: { const addr = this.addrZpX(); this.rmw(addr, v => this.asl(v)); break; }
+      case 0x0E: { const addr = this.addrAbs(); this.rmw(addr, v => this.asl(v)); break; }
+      case 0x1E: { const addr = this.addrAbsX(); this.rmw(addr, v => this.asl(v)); break; }
 
       // LSR
       case 0x4A: this.registers.a = this.lsr(this.registers.a); break;
-      case 0x46: { const addr = this.addrZp(); this.wr(addr, this.lsr(this.rd(addr))); break; }
-      case 0x56: { const addr = this.addrZpX(); this.wr(addr, this.lsr(this.rd(addr))); break; }
-      case 0x4E: { const addr = this.addrAbs(); this.wr(addr, this.lsr(this.rd(addr))); break; }
-      case 0x5E: { const addr = this.addrAbsX(); this.wr(addr, this.lsr(this.rd(addr))); break; }
+      case 0x46: { const addr = this.addrZp(); this.rmw(addr, v => this.lsr(v)); break; }
+      case 0x56: { const addr = this.addrZpX(); this.rmw(addr, v => this.lsr(v)); break; }
+      case 0x4E: { const addr = this.addrAbs(); this.rmw(addr, v => this.lsr(v)); break; }
+      case 0x5E: { const addr = this.addrAbsX(); this.rmw(addr, v => this.lsr(v)); break; }
 
       // ROL
       case 0x2A: this.registers.a = this.rol(this.registers.a); break;
-      case 0x26: { const addr = this.addrZp(); this.wr(addr, this.rol(this.rd(addr))); break; }
-      case 0x36: { const addr = this.addrZpX(); this.wr(addr, this.rol(this.rd(addr))); break; }
-      case 0x2E: { const addr = this.addrAbs(); this.wr(addr, this.rol(this.rd(addr))); break; }
-      case 0x3E: { const addr = this.addrAbsX(); this.wr(addr, this.rol(this.rd(addr))); break; }
+      case 0x26: { const addr = this.addrZp(); this.rmw(addr, v => this.rol(v)); break; }
+      case 0x36: { const addr = this.addrZpX(); this.rmw(addr, v => this.rol(v)); break; }
+      case 0x2E: { const addr = this.addrAbs(); this.rmw(addr, v => this.rol(v)); break; }
+      case 0x3E: { const addr = this.addrAbsX(); this.rmw(addr, v => this.rol(v)); break; }
 
       // ROR
       case 0x6A: this.registers.a = this.ror(this.registers.a); break;
-      case 0x66: { const addr = this.addrZp(); this.wr(addr, this.ror(this.rd(addr))); break; }
-      case 0x76: { const addr = this.addrZpX(); this.wr(addr, this.ror(this.rd(addr))); break; }
-      case 0x6E: { const addr = this.addrAbs(); this.wr(addr, this.ror(this.rd(addr))); break; }
-      case 0x7E: { const addr = this.addrAbsX(); this.wr(addr, this.ror(this.rd(addr))); break; }
+      case 0x66: { const addr = this.addrZp(); this.rmw(addr, v => this.ror(v)); break; }
+      case 0x76: { const addr = this.addrZpX(); this.rmw(addr, v => this.ror(v)); break; }
+      case 0x6E: { const addr = this.addrAbs(); this.rmw(addr, v => this.ror(v)); break; }
+      case 0x7E: { const addr = this.addrAbsX(); this.rmw(addr, v => this.ror(v)); break; }
 
       // BIT
       case 0x24: this.bit(this.rd(this.addrZp())); break;
@@ -692,6 +730,7 @@ export class CPU6502 {
       // BRK
       case 0x00: {
         this.registers.pc++;
+        this.idle(); // padding byte fetch
         this.push(this.registers.pc >> 8);
         this.push(this.registers.pc & 0xFF);
         let p = 0x30; // B and bit 5 set
@@ -712,40 +751,40 @@ export class CPU6502 {
       // ==================== ILLEGAL/UNDOCUMENTED OPCODES ====================
 
       // SLO (ASL + ORA) - Shift left then OR with A
-      case 0x07: { const addr = this.addrZp(); const v = this.asl(this.rd(addr)); this.wr(addr, v); this.registers.a |= v; this.setZN(this.registers.a); break; }
-      case 0x17: { const addr = this.addrZpX(); const v = this.asl(this.rd(addr)); this.wr(addr, v); this.registers.a |= v; this.setZN(this.registers.a); break; }
-      case 0x0F: { const addr = this.addrAbs(); const v = this.asl(this.rd(addr)); this.wr(addr, v); this.registers.a |= v; this.setZN(this.registers.a); break; }
-      case 0x1F: { const addr = this.addrAbsX(); const v = this.asl(this.rd(addr)); this.wr(addr, v); this.registers.a |= v; this.setZN(this.registers.a); break; }
-      case 0x1B: { const addr = this.addrAbsY(); const v = this.asl(this.rd(addr)); this.wr(addr, v); this.registers.a |= v; this.setZN(this.registers.a); break; }
-      case 0x03: { const addr = this.addrIndX(); const v = this.asl(this.rd(addr)); this.wr(addr, v); this.registers.a |= v; this.setZN(this.registers.a); break; }
-      case 0x13: { const addr = this.addrIndY(); const v = this.asl(this.rd(addr)); this.wr(addr, v); this.registers.a |= v; this.setZN(this.registers.a); break; }
+      case 0x07: { const addr = this.addrZp(); const v = this.rmw(addr, x => this.asl(x)); this.registers.a |= v; this.setZN(this.registers.a); break; }
+      case 0x17: { const addr = this.addrZpX(); const v = this.rmw(addr, x => this.asl(x)); this.registers.a |= v; this.setZN(this.registers.a); break; }
+      case 0x0F: { const addr = this.addrAbs(); const v = this.rmw(addr, x => this.asl(x)); this.registers.a |= v; this.setZN(this.registers.a); break; }
+      case 0x1F: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => this.asl(x)); this.registers.a |= v; this.setZN(this.registers.a); break; }
+      case 0x1B: { const addr = this.addrAbsY(); const v = this.rmw(addr, x => this.asl(x)); this.registers.a |= v; this.setZN(this.registers.a); break; }
+      case 0x03: { const addr = this.addrIndX(); const v = this.rmw(addr, x => this.asl(x)); this.registers.a |= v; this.setZN(this.registers.a); break; }
+      case 0x13: { const addr = this.addrIndY(); const v = this.rmw(addr, x => this.asl(x)); this.registers.a |= v; this.setZN(this.registers.a); break; }
 
       // RLA (ROL + AND) - Rotate left then AND with A
-      case 0x27: { const addr = this.addrZp(); const v = this.rol(this.rd(addr)); this.wr(addr, v); this.registers.a &= v; this.setZN(this.registers.a); break; }
-      case 0x37: { const addr = this.addrZpX(); const v = this.rol(this.rd(addr)); this.wr(addr, v); this.registers.a &= v; this.setZN(this.registers.a); break; }
-      case 0x2F: { const addr = this.addrAbs(); const v = this.rol(this.rd(addr)); this.wr(addr, v); this.registers.a &= v; this.setZN(this.registers.a); break; }
-      case 0x3F: { const addr = this.addrAbsX(); const v = this.rol(this.rd(addr)); this.wr(addr, v); this.registers.a &= v; this.setZN(this.registers.a); break; }
-      case 0x3B: { const addr = this.addrAbsY(); const v = this.rol(this.rd(addr)); this.wr(addr, v); this.registers.a &= v; this.setZN(this.registers.a); break; }
-      case 0x23: { const addr = this.addrIndX(); const v = this.rol(this.rd(addr)); this.wr(addr, v); this.registers.a &= v; this.setZN(this.registers.a); break; }
-      case 0x33: { const addr = this.addrIndY(); const v = this.rol(this.rd(addr)); this.wr(addr, v); this.registers.a &= v; this.setZN(this.registers.a); break; }
+      case 0x27: { const addr = this.addrZp(); const v = this.rmw(addr, x => this.rol(x)); this.registers.a &= v; this.setZN(this.registers.a); break; }
+      case 0x37: { const addr = this.addrZpX(); const v = this.rmw(addr, x => this.rol(x)); this.registers.a &= v; this.setZN(this.registers.a); break; }
+      case 0x2F: { const addr = this.addrAbs(); const v = this.rmw(addr, x => this.rol(x)); this.registers.a &= v; this.setZN(this.registers.a); break; }
+      case 0x3F: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => this.rol(x)); this.registers.a &= v; this.setZN(this.registers.a); break; }
+      case 0x3B: { const addr = this.addrAbsY(); const v = this.rmw(addr, x => this.rol(x)); this.registers.a &= v; this.setZN(this.registers.a); break; }
+      case 0x23: { const addr = this.addrIndX(); const v = this.rmw(addr, x => this.rol(x)); this.registers.a &= v; this.setZN(this.registers.a); break; }
+      case 0x33: { const addr = this.addrIndY(); const v = this.rmw(addr, x => this.rol(x)); this.registers.a &= v; this.setZN(this.registers.a); break; }
 
       // SRE (LSR + EOR) - Shift right then XOR with A
-      case 0x47: { const addr = this.addrZp(); const v = this.lsr(this.rd(addr)); this.wr(addr, v); this.registers.a ^= v; this.setZN(this.registers.a); break; }
-      case 0x57: { const addr = this.addrZpX(); const v = this.lsr(this.rd(addr)); this.wr(addr, v); this.registers.a ^= v; this.setZN(this.registers.a); break; }
-      case 0x4F: { const addr = this.addrAbs(); const v = this.lsr(this.rd(addr)); this.wr(addr, v); this.registers.a ^= v; this.setZN(this.registers.a); break; }
-      case 0x5F: { const addr = this.addrAbsX(); const v = this.lsr(this.rd(addr)); this.wr(addr, v); this.registers.a ^= v; this.setZN(this.registers.a); break; }
-      case 0x5B: { const addr = this.addrAbsY(); const v = this.lsr(this.rd(addr)); this.wr(addr, v); this.registers.a ^= v; this.setZN(this.registers.a); break; }
-      case 0x43: { const addr = this.addrIndX(); const v = this.lsr(this.rd(addr)); this.wr(addr, v); this.registers.a ^= v; this.setZN(this.registers.a); break; }
-      case 0x53: { const addr = this.addrIndY(); const v = this.lsr(this.rd(addr)); this.wr(addr, v); this.registers.a ^= v; this.setZN(this.registers.a); break; }
+      case 0x47: { const addr = this.addrZp(); const v = this.rmw(addr, x => this.lsr(x)); this.registers.a ^= v; this.setZN(this.registers.a); break; }
+      case 0x57: { const addr = this.addrZpX(); const v = this.rmw(addr, x => this.lsr(x)); this.registers.a ^= v; this.setZN(this.registers.a); break; }
+      case 0x4F: { const addr = this.addrAbs(); const v = this.rmw(addr, x => this.lsr(x)); this.registers.a ^= v; this.setZN(this.registers.a); break; }
+      case 0x5F: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => this.lsr(x)); this.registers.a ^= v; this.setZN(this.registers.a); break; }
+      case 0x5B: { const addr = this.addrAbsY(); const v = this.rmw(addr, x => this.lsr(x)); this.registers.a ^= v; this.setZN(this.registers.a); break; }
+      case 0x43: { const addr = this.addrIndX(); const v = this.rmw(addr, x => this.lsr(x)); this.registers.a ^= v; this.setZN(this.registers.a); break; }
+      case 0x53: { const addr = this.addrIndY(); const v = this.rmw(addr, x => this.lsr(x)); this.registers.a ^= v; this.setZN(this.registers.a); break; }
 
       // RRA (ROR + ADC) - Rotate right then add with carry
-      case 0x67: { const addr = this.addrZp(); const v = this.ror(this.rd(addr)); this.wr(addr, v); this.adc(v); break; }
-      case 0x77: { const addr = this.addrZpX(); const v = this.ror(this.rd(addr)); this.wr(addr, v); this.adc(v); break; }
-      case 0x6F: { const addr = this.addrAbs(); const v = this.ror(this.rd(addr)); this.wr(addr, v); this.adc(v); break; }
-      case 0x7F: { const addr = this.addrAbsX(); const v = this.ror(this.rd(addr)); this.wr(addr, v); this.adc(v); break; }
-      case 0x7B: { const addr = this.addrAbsY(); const v = this.ror(this.rd(addr)); this.wr(addr, v); this.adc(v); break; }
-      case 0x63: { const addr = this.addrIndX(); const v = this.ror(this.rd(addr)); this.wr(addr, v); this.adc(v); break; }
-      case 0x73: { const addr = this.addrIndY(); const v = this.ror(this.rd(addr)); this.wr(addr, v); this.adc(v); break; }
+      case 0x67: { const addr = this.addrZp(); const v = this.rmw(addr, x => this.ror(x)); this.adc(v); break; }
+      case 0x77: { const addr = this.addrZpX(); const v = this.rmw(addr, x => this.ror(x)); this.adc(v); break; }
+      case 0x6F: { const addr = this.addrAbs(); const v = this.rmw(addr, x => this.ror(x)); this.adc(v); break; }
+      case 0x7F: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => this.ror(x)); this.adc(v); break; }
+      case 0x7B: { const addr = this.addrAbsY(); const v = this.rmw(addr, x => this.ror(x)); this.adc(v); break; }
+      case 0x63: { const addr = this.addrIndX(); const v = this.rmw(addr, x => this.ror(x)); this.adc(v); break; }
+      case 0x73: { const addr = this.addrIndY(); const v = this.rmw(addr, x => this.ror(x)); this.adc(v); break; }
 
       // SAX (store A & X)
       case 0x87: this.wr(this.addrZp(), this.registers.a & this.registers.x); break;
@@ -772,22 +811,22 @@ export class CPU6502 {
       }
 
       // DCP (DEC + CMP) - Decrement memory then compare with A
-      case 0xC7: { const addr = this.addrZp(); const v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.cmp(this.registers.a, v); break; }
-      case 0xD7: { const addr = this.addrZpX(); const v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.cmp(this.registers.a, v); break; }
-      case 0xCF: { const addr = this.addrAbs(); const v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.cmp(this.registers.a, v); break; }
-      case 0xDF: { const addr = this.addrAbsX(); const v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.cmp(this.registers.a, v); break; }
-      case 0xDB: { const addr = this.addrAbsY(); const v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.cmp(this.registers.a, v); break; }
-      case 0xC3: { const addr = this.addrIndX(); const v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.cmp(this.registers.a, v); break; }
-      case 0xD3: { const addr = this.addrIndY(); const v = (this.rd(addr) - 1) & 0xFF; this.wr(addr, v); this.cmp(this.registers.a, v); break; }
+      case 0xC7: { const addr = this.addrZp(); const v = this.rmw(addr, x => x - 1); this.cmp(this.registers.a, v); break; }
+      case 0xD7: { const addr = this.addrZpX(); const v = this.rmw(addr, x => x - 1); this.cmp(this.registers.a, v); break; }
+      case 0xCF: { const addr = this.addrAbs(); const v = this.rmw(addr, x => x - 1); this.cmp(this.registers.a, v); break; }
+      case 0xDF: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => x - 1); this.cmp(this.registers.a, v); break; }
+      case 0xDB: { const addr = this.addrAbsY(); const v = this.rmw(addr, x => x - 1); this.cmp(this.registers.a, v); break; }
+      case 0xC3: { const addr = this.addrIndX(); const v = this.rmw(addr, x => x - 1); this.cmp(this.registers.a, v); break; }
+      case 0xD3: { const addr = this.addrIndY(); const v = this.rmw(addr, x => x - 1); this.cmp(this.registers.a, v); break; }
 
       // ISC/ISB (INC + SBC) - Increment memory then subtract from A
-      case 0xE7: { const addr = this.addrZp(); const v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.sbc(v); break; }
-      case 0xF7: { const addr = this.addrZpX(); const v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.sbc(v); break; }
-      case 0xEF: { const addr = this.addrAbs(); const v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.sbc(v); break; }
-      case 0xFF: { const addr = this.addrAbsX(); const v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.sbc(v); break; }
-      case 0xFB: { const addr = this.addrAbsY(); const v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.sbc(v); break; }
-      case 0xE3: { const addr = this.addrIndX(); const v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.sbc(v); break; }
-      case 0xF3: { const addr = this.addrIndY(); const v = (this.rd(addr) + 1) & 0xFF; this.wr(addr, v); this.sbc(v); break; }
+      case 0xE7: { const addr = this.addrZp(); const v = this.rmw(addr, x => x + 1); this.sbc(v); break; }
+      case 0xF7: { const addr = this.addrZpX(); const v = this.rmw(addr, x => x + 1); this.sbc(v); break; }
+      case 0xEF: { const addr = this.addrAbs(); const v = this.rmw(addr, x => x + 1); this.sbc(v); break; }
+      case 0xFF: { const addr = this.addrAbsX(); const v = this.rmw(addr, x => x + 1); this.sbc(v); break; }
+      case 0xFB: { const addr = this.addrAbsY(); const v = this.rmw(addr, x => x + 1); this.sbc(v); break; }
+      case 0xE3: { const addr = this.addrIndX(); const v = this.rmw(addr, x => x + 1); this.sbc(v); break; }
+      case 0xF3: { const addr = this.addrIndY(); const v = this.rmw(addr, x => x + 1); this.sbc(v); break; }
 
       // ANC (AND + set C from bit 7)
       case 0x0B:
@@ -878,6 +917,7 @@ export class CPU6502 {
         const base = this.getWord();
         const addr = (base + this.registers.y) & 0xFFFF;
         const value = this.registers.a & this.registers.x & (((base >> 8) + 1) & 0xFF);
+        this.idle();
         this.wr(addr, value);
         break;
       }
@@ -888,6 +928,7 @@ export class CPU6502 {
         const base = (hi << 8) | lo;
         const addr = (base + this.registers.y) & 0xFFFF;
         const value = this.registers.a & this.registers.x & (((base >> 8) + 1) & 0xFF);
+        this.idle();
         this.wr(addr, value);
         break;
       }
@@ -901,6 +942,7 @@ export class CPU6502 {
         if ((base & 0xFF) + this.registers.y > 0xFF) {
           addr = (addr & 0xFF) | (value << 8);
         }
+        this.idle();
         this.wr(addr, value);
         break;
       }
@@ -914,6 +956,7 @@ export class CPU6502 {
         if ((base & 0xFF) + this.registers.x > 0xFF) {
           addr = (addr & 0xFF) | (value << 8);
         }
+        this.idle();
         this.wr(addr, value);
         break;
       }
@@ -924,6 +967,7 @@ export class CPU6502 {
         const base = this.getWord();
         const addr = (base + this.registers.y) & 0xFFFF;
         const value = this.registers.sp & (((base >> 8) + 1) & 0xFF);
+        this.idle();
         this.wr(addr, value);
         break;
       }
@@ -947,7 +991,10 @@ export class CPU6502 {
       case 0x04: case 0x44: case 0x64: this.addrZp(); break; // 2-byte NOPs (zp)
       case 0x14: case 0x34: case 0x54: case 0x74: case 0xD4: case 0xF4: this.addrZpX(); break; // 2-byte NOPs (zp,x)
       case 0x0C: this.addrAbs(); break; // 3-byte NOP (abs)
-      case 0x1C: case 0x3C: case 0x5C: case 0x7C: case 0xDC: case 0xFC: this.addrAbsX(); break; // 3-byte NOPs (abs,x)
+      case 0x1C: case 0x3C: case 0x5C: case 0x7C: case 0xDC: case 0xFC: { // 3-byte NOPs (abs,x)
+        if (this.addrAbsXWithPageCross().pageCrossed) extraCycles++;
+        break;
+      }
 
       // JAM/KIL (halt the CPU - we just do nothing and stay at same PC)
       case 0x02: case 0x12: case 0x22: case 0x32: case 0x42: case 0x52:

@@ -183,7 +183,7 @@ export class Computer {
   }
 
   public writeTiaRegister(reg: number, value: number) {
-    this.tia.write(reg & 0x3F, value & 0xFF);
+    this.tia.writeImmediate(reg & 0x3F, value & 0xFF);
   }
 
   public setInputState(type: 'SELECT' | 'RESET' | 'COLOR' | 'DIFF0' | 'DIFF1', value: boolean) {

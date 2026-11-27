@@ -95,20 +95,32 @@ const RESP_HBLANK_MIN_PLAYER = 3;
 const RESP_HBLANK_MIN_MISSILE = 2;
 
 // Reset latency: color clocks between the RESPx/RESMx/RESBL strobe and the
-// object's first output pixel, expressed in this emulator's clock reference
-// (the CPU advances the beam to the write's own cycle, so hClock is already at
-// the end of the storing cycle when the strobe is applied).
+// object's first output pixel, in this emulator's clock reference (the CPU
+// advances the beam through the storing cycle before the write is applied, so
+// hClock already sits at the end of that cycle). These are the TIA hardware
+// values: players +5 (4-clock start decode + 1 graphics delay), missiles and
+// ball +4.
 //
-// These are MEASURED, not assumed. Using Pitfall! as the reference: the game
-// keeps Harry's X in RAM $E1, and the sprite must be drawn exactly there. With
-// the player latency at 8, `posP0 === RAM $E1` held for every sampled frame
-// (zero offset, zero variance) across a full run; 5 left the sprite 3 px left,
-// which made Harry fall "before" the pit and clip into the ground.
-// The missile/ball latency stays at 4: it is independently confirmed by the
-// pit ladder (a missile/ball object) landing centred at columns 78..81 inside
-// the playfield hole at 76..83 — raising it to 7 pushed the ladder off-centre.
-const RESP_PLAYER_DELAY = 8;
+// Pitfall! keeps Harry's X in RAM $E1 and positions him with STA RESP0,X /
+// STA HMP0,X; with the CPU spending the indexed store's fix-up cycle, the
+// sprite lands exactly on that X with the hardware latency of 5. (An earlier
+// value of 8 only compensated for the CPU writing one cycle — 3 clocks — early.)
+const RESP_PLAYER_DELAY = 5;
 const RESP_MISSILE_DELAY = 4;
+
+// Register write latency in color clocks (TIA hardware, as modelled by Stella).
+// A write lands after the CPU has clocked the beam through its storing cycle;
+// these registers then need N more clocks before the new value reaches the
+// video output. Applying them instantly drew the 48-pixel kernels (Activision
+// logo, Pitfall! copyright) one pixel early, smearing glyph edges, and moved
+// mid-line playfield changes two pixels left. Unlisted registers (colours,
+// NUSIZ, CTRLPF, strobes) take effect immediately.
+const WRITE_DELAY = new Uint8Array(0x40);
+WRITE_DELAY[0x01] = 1;                                   // VBLANK
+WRITE_DELAY[0x0B] = WRITE_DELAY[0x0C] = 1;               // REFP0/REFP1
+WRITE_DELAY[0x0D] = WRITE_DELAY[0x0E] = WRITE_DELAY[0x0F] = 2; // PF0/PF1/PF2
+WRITE_DELAY[0x1B] = WRITE_DELAY[0x1C] = 1;               // GRP0/GRP1 (+ VDEL shuffle)
+WRITE_DELAY[0x1D] = WRITE_DELAY[0x1E] = WRITE_DELAY[0x1F] = 1; // ENAM0/ENAM1/ENABL
 
 // Missile center offsets based on player NUSIZ mode (for RESMP)
 // Offsets for modes: 0=1copy, 1=2close, 2=2med, 3=3close, 4=2wide, 5=double, 6=3med, 7=quad
@@ -223,6 +235,12 @@ export class TIA {
   // HMOVE blanking state - only active for current scanline after HMOVE strobe
   private hmoveBlankEnabled = false;
 
+  // Delayed register writes (see WRITE_DELAY). `clockCount` counts every color
+  // clock stepped; a write is applied at the start of the step whose count
+  // reaches its due time, i.e. before that clock's pixel is produced.
+  private clockCount = 0;
+  private pendingWrites: Array<{ due: number; reg: number; value: number }> = [];
+
   // Object Positions (Screen Coordinates 0-159)
   private posP0 = 0;
   private posP1 = 0;
@@ -265,6 +283,7 @@ export class TIA {
     this.frameHeight = 0;
     this.readyToDraw = false;
     this.hmoveBlankEnabled = false;
+    this.pendingWrites.length = 0;
     this.rawFrame.fill(0);
     this.displayFrame.fill(0);
     this.rgbCacheDirty = true;
@@ -612,7 +631,32 @@ export class TIA {
     if (reg === 0x2A && this.hClock < HBLANK_CLOCKS) {
       this.hmoveBlankEnabled = true;
     }
+    const delay = WRITE_DELAY[reg];
+    if (delay > 0) {
+      this.pendingWrites.push({ due: this.clockCount + delay, reg, value });
+      return;
+    }
     this.applyWrite(addr, value);
+  }
+
+  // Apply a register write right away, bypassing the hardware latency. For the
+  // UI register editor, which pokes the TIA while the beam may be stopped.
+  writeImmediate(addr: number, value: number) {
+    this.applyWrite(addr, value);
+  }
+
+  private applyDueWrites() {
+    const q = this.pendingWrites;
+    let i = 0;
+    while (i < q.length) {
+      const w = q[i];
+      if (w.due <= this.clockCount) {
+        q.splice(i, 1);
+        this.applyWrite(w.reg, w.value);
+      } else {
+        i++;
+      }
+    }
   }
 
   private applyWrite(addr: number, value: number) {
@@ -725,12 +769,13 @@ export class TIA {
         break;
       case 0x1C: // GRP1
         this.grp0Old = this.GRP0;  // Cross-latch: GRP0 -> grp0Old
+        this.enablOld = this.ENABL; // VDELBL: the ball's old latch also updates on GRP1
         this.GRP1 = value;
         break;
 
       case 0x1D: this.ENAM0 = value; break;
       case 0x1E: this.ENAM1 = value; break;
-      case 0x1F: this.enablOld = this.ENABL; this.ENABL = value; break;
+      case 0x1F: this.ENABL = value; break;
       case 0x20: this.HMP0 = value; break;
       case 0x21: this.HMP1 = value; break;
       case 0x22: this.HMM0 = value; break;
@@ -872,6 +917,8 @@ export class TIA {
   // ============================================================================
 
   step(): boolean {
+    if (this.pendingWrites.length > 0) this.applyDueWrites();
+    this.clockCount++;
     const vblankActive = (this.VBLANK & 0x02) !== 0;
 
     // Remember where active video starts (first non-blanked line of the frame).

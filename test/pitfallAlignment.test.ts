@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Computer } from '../services/computer';
 
 // ---------------------------------------------------------------------------
@@ -15,7 +16,7 @@ import { Computer } from '../services/computer';
 // this suite skips itself when the file is absent.
 // ---------------------------------------------------------------------------
 
-const ROM = new URL('../tests/roms/pitfall.bin', import.meta.url).pathname;
+const ROM = fileURLToPath(new URL('../tests/roms/pitfall.bin', import.meta.url));
 const HARRY_X_RAM = 0x61; // $E1 in the RIOT RAM window ($80-$FF)
 // Raster rows are absolute scanlines since VSYNC (blanked lines keep their
 // slot), so this row sits inside Harry's sprite band: 40 blanked lines of
@@ -95,5 +96,30 @@ describe.skipIf(!existsSync(ROM))('Pitfall! sprite/playfield alignment', () => {
     expect(row[81]).toBe(ground);
     expect(row[82]).not.toBe(ground); // hole, right of the ladder
     expect(row[83]).not.toBe(ground);
+  });
+
+  it('draws the forest mirror-symmetric (tree tops line up with the reflected canopy)', () => {
+    // The canopy is a REFLECTED playfield and every tree byte is a palindrome,
+    // placed by RESP0/RESP1 + NUSIZ copies at mirrored positions. On hardware
+    // the whole forest band is therefore exactly left/right symmetric. A wrong
+    // reset latency or CPU write cycle breaks it at the branch forks, where
+    // the players are partly hidden behind the (priority) playfield.
+    const comp = new Computer();
+    comp.loadCartridge(new Uint8Array(readFileSync(ROM)));
+    for (let i = 0; i < 300; i++) runFrame(comp);
+    const w = comp.getTiaFrameWidth();
+    const raw = comp.getTiaRawFrameBuffer();
+    const asymmetric: string[] = [];
+    for (let y = 64; y < 112; y++) {
+      for (let x = 8; x < 80; x++) {   // x < 8 is the HMOVE blank
+        if (raw[y * w + x] !== raw[y * w + (w - 1 - x)]) { asymmetric.push(`${x},${y}`); break; }
+      }
+    }
+    expect(asymmetric).toEqual([]);
+    // Trunks sit exactly on 4-pixel playfield columns (36..39 and its mirror).
+    const trunk = raw[105 * w + 36];
+    expect(raw[105 * w + 35]).not.toBe(trunk);
+    expect(raw[105 * w + 39]).toBe(trunk);
+    expect(raw[105 * w + 40]).not.toBe(trunk);
   });
 });
