@@ -13,13 +13,14 @@ Features a built-in 2-pass assembler, real-time bus visualization, emulation of 
 - **Full MOS 6502 emulation** — all 56 standard opcodes across all 13 addressing modes, cycle-accurate bus timing (every one of the 256 opcodes has its exact cycle count, and internal/dummy cycles are spent in place so each read and write lands on its real cycle — essential for Atari 2600 beam racing), decimal (BCD) mode, hardware interrupts (NMI / IRQ / RESET), and known hardware quirks (page-crossing penalty, indirect-JMP bug, read-modify-write dummy writes).
 - **Undocumented (illegal) opcodes** — ALR, ANC, ANE, ARR, DCP, ISC, LAS, LAX, LXA, RLA, RRA, SAX, SBX, SHA, SHX, SHY, SLO, SRE, TAS, XAA.
 - **Built-in 2-pass assembler** — supports standard mnemonics, labels, `.ORG`, `.BYTE`, decimal / hexadecimal / binary literals, and Ben Eater–style syntax. Errors are highlighted inline in the editor.
+- **MACRO-10 assembler** — sources written for DEC's MACRO-10 with the `M6502` opcode macros (`SEARCH M6502`) are assembled automatically: macros with `IRPC`/`IFDIF`, conditional assembly, `REPEAT`, radix control, six-character symbols, and the `LDAI` / `LDADY` / `JMPD` addressing-mode suffixes. This is how Microsoft BASIC is built from its 1978 source (see below).
 - **Active-line highlighting** — the editor tracks the current PC and highlights the executing instruction in real time.
 
 ### Bus & Clock
 
 - **Live bus visualization** — 16-bit address bus and 8-bit data bus shown as individual LED arrays with hex readout. R/W signal displayed with color coding.
-- **Variable clock speed** — step-by-step, slow, medium, fast, and maximum (run as fast as the browser allows). Cycle counter included.
-- **Pan & zoom canvas** — the PCB layout is on an infinite scrollable canvas; drag to pan, scroll to zoom, or use the on-screen controls.
+- **Variable clock speed** — step-by-step, 1 Hz to 1 kHz, a real-time **1 MHz**, and the Atari 2600's 1.19 MHz. The fast modes advance by real CPU cycles (instructions take 2–7 each). Cycle counter included.
+- **Pan & zoom canvas** — the PCB layout is on an infinite scrollable canvas; drag to pan, scroll to zoom, or use the on-screen controls. The two video systems (TIA and 6845 CRTC) sit side by side with the smaller modules below them, and the LCD and audio keyboard on the right. The board is fitted to the window on load; the ⛶ button fits it again (for example after enlarging the CRTC screen).
 
 ### Peripherals
 
@@ -55,12 +56,14 @@ Load a `.bin` cartridge to switch into **Atari 2600 mode**:
 
 #### MC6845 CRTC
 Character-cell CRT controller (used in the BBC Micro, Amstrad CPC, etc.):
-- Renders a text-mode display driven by VRAM at `$4000`.
+- Renders a text-mode display from 2 KB of VRAM at `$4000`. The 6845's 14-bit memory address wraps through it, so the start-address registers (R12/R13) scroll the display as on real hardware.
+- Hardware cursor from R14/R15, with the R10/R11 shape and the 6845 blink modes (steady, off, 1/16 and 1/32 of the field rate).
+- **SCALE** control (1×, 1.5×, 2×, 3×) like the Video System. 1× doubles each scanline (an 80×25 screen of 640×200 pixels shows as 640×400), and the panel grows with the screen.
 - Three selectable phosphor colors: **P1 Green**, **P3 Amber**, **P4 White**.
-- Configurable character clock frequency (MHz).
-- Full 18-register editor (R0–R17).
-- Built-in keyboard input: type text directly into VRAM.
-- Standalone mode (configurable without a running program).
+- **Keyboard**: click the screen and type. Keys go to the 6551 ACIA receiver, where programs (Microsoft BASIC, for instance) read them.
+- Configurable character clock frequency (MHz) and timing readout.
+- Register editor for R0–R15.
+- Terminal tab: write text straight into VRAM, without a program.
 
 ### ROM & Cartridge Loading
 
@@ -69,7 +72,7 @@ Character-cell CRT controller (used in the BBC Micro, Amstrad CPC, etc.):
 
 ### Assembly Examples
 
-Ten ready-to-run programs are included out of the box:
+Ten ready-to-run programs, plus Microsoft BASIC, are included out of the box:
 
 | Example | Description |
 |---|---|
@@ -83,6 +86,17 @@ Ten ready-to-run programs are included out of the box:
 | **Stack Operations** | Demonstrate push/pop and subroutine calls |
 | **LED Blink** | Blink all eight VIA Port B LEDs |
 | **Knight Rider** | Classic LED chaser effect |
+| **Microsoft BASIC 1.1 (1978)** | Microsoft's original BASIC-M6502 source, assembled inside the lab and running on the 6845 CRTC screen |
+
+### Microsoft BASIC
+
+[`examples/microsoft-basic/`](examples/microsoft-basic/) holds Microsoft's BASIC for the 6502, version 1.1 (1978), from [github.com/microsoft/BASIC-M6502](https://github.com/microsoft/BASIC-M6502). Microsoft's `m6502.asm`, `LICENSE` and `README.md` are kept unchanged. `m6502-lab.asm` adds a target for this machine; every addition is marked `[LAB]` and listed in `m6502-lab.patch`.
+
+- Choose **Microsoft BASIC 1.1 (1978)**. The source is assembled by the MACRO-10 assembler, loaded into the EEPROM, and the clock is set to 1 MHz.
+- Press **RUN**, click the CRTC screen, and press Enter at `MEMORY SIZE?` and `TERMINAL WIDTH?`. BASIC reports `15871 BYTES FREE` and `OK`.
+- Output goes to the 6845 screen, with the hardware cursor following the text, and a copy goes to the ACIA serial terminal. You can type in either.
+
+See [`examples/microsoft-basic/LAB.md`](examples/microsoft-basic/LAB.md) for the memory map, the lab target, how the MACRO-10 source is assembled, and the license.
 
 ### Test Runner
 
@@ -119,7 +133,8 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 │   └── ui/              # Reusable primitives (Led, Switch, RegisterDisplay …)
 ├── services/            # Emulation core
 │   ├── cpu6502.ts       # MOS 6502 CPU
-│   ├── assembler.ts     # 2-pass assembler
+│   ├── assembler.ts     # 2-pass assembler (routes MACRO-10 sources)
+│   ├── macro10.ts       # MACRO-10 + M6502 assembler (Microsoft BASIC)
 │   ├── bus.ts           # System bus & memory map
 │   ├── via.ts           # VIA 6522
 │   ├── acia.ts          # ACIA 6551
@@ -140,6 +155,8 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 ├── test/                # Vitest unit tests (TIA raster & timing)
 ├── tests/               # 6502 test sources (.s/.asm) and listings
 │   └── lorenz/          # Lorenz illegal-opcode suite
+├── examples/
+│   └── microsoft-basic/ # Microsoft BASIC-M6502 source, its LICENSE, and the lab port
 ├── examples.ts          # Built-in assembly examples
 ├── types.ts             # Shared TypeScript types & memory constants
 ├── App.tsx              # Root application component
@@ -218,7 +235,7 @@ mads -o:tests/lorenz/alrb.bin tests/lorenz/alrb.asm
 
 See [tests/README.md](tests/README.md) for full attribution, licensing information for each test suite, and detailed assembly instructions.
 
-### Unit tests (TIA raster & timing)
+### Unit tests (CPU, TIA, Microsoft BASIC)
 
 Deterministic unit tests for the emulation core live in `test/` and run with [Vitest](https://vitest.dev):
 
@@ -229,6 +246,8 @@ npm run lint      # type-check with tsc
 ```
 
 The CPU suite (`cpuTiming.test.ts`) checks, for all 256 opcodes, that the peripherals receive exactly the cycles each instruction reports and that every store lands on its hardware cycle (e.g. `STA RESP0,X` on cycle 4). The TIA suite (`tia.test.ts`) locks the TIA timing and raw raster behaviour — 228 color clocks per line, 76 CPU cycles per line, the 3:1 color-clock/CPU ratio, WSYNC/VSYNC/VBLANK, variable frame height, mid-line register changes, object strobes (RESP/RESM/RESBL), HMOVE/HMCLR, reflection, NUSIZ copies, vertical delay, priority, score mode, collisions (including occluded objects that still collide), register write latencies, and WSYNC at the line boundary. `tiaSound.test.ts` checks the period of every AUDC mode, the polynomial counters and the AUDV DAC mode. When `tests/roms/pitfall.bin` is present, `pitfallAlignment.test.ts` also checks Harry's position, the pit ladder, that the forest band renders mirror-symmetric, and that frames stay at 262 lines while Harry stands and jumps. Assertions compare the **raw** raster (TIA color codes), never the post-processed CRT image.
+
+`msbasic.test.ts` assembles Microsoft's unmodified `m6502.asm` for the Apple II, Commodore PET and KIM-1 targets with no errors. It then boots the lab build of BASIC on the emulated machine and drives it through the ACIA: memory sizing, arithmetic, floating point, strings, `RUN`/`LIST`, scrolling of the 80×25 screen with the 6845 cursor, Ctrl-C, `CONT`, and type-ahead.
 
 ### CRT presentation
 

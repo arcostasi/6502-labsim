@@ -23,6 +23,7 @@ const DEFAULT_VIEW: ViewState = { x: 160, y: 55, scale: 0.7 };
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 3;
 const ZOOM_STEP = 0.1;
+const FIT_MARGIN = 24; // px of breathing room around the fitted board
 
 // Interactive elements that should block pan-drag initiation
 const INTERACTIVE_SELECTOR = 'button, input, select, textarea, a, label, [role="button"], [role="slider"]';
@@ -30,6 +31,7 @@ const INTERACTIVE_SELECTOR = 'button, input, select, textarea, a, label, [role="
 export function usePanZoom(
   initialView: ViewState = DEFAULT_VIEW,
   viewportEl: HTMLElement | null = null,
+  contentEl: HTMLElement | null = null,
 ): UsePanZoomReturn {
   const [view, setView] = useState<ViewState>(initialView);
   const isDragging = useRef(false);
@@ -88,9 +90,35 @@ export function usePanZoom(
     isDragging.current = false;
   }, []);
 
+  // Fit the whole board (contentEl) into the viewport and centre it. Falls
+  // back to the default view when the elements are not mounted yet.
+  //
+  // The layer carrying the transform (marked data-pan-zoom-layer) is scaled
+  // around its own centre, so the board's offset from the layer's centre on
+  // screen is s * p, with p its untransformed offset. Everything is measured
+  // from what is on screen now, including the scale actually applied
+  // (layer's box width / layout width), so the result is right even while a
+  // zoom transition is still running.
   const resetView = useCallback(() => {
-    setView(DEFAULT_VIEW);
-  }, []);
+    const layer = contentEl?.closest<HTMLElement>('[data-pan-zoom-layer]');
+    if (!viewportEl || !contentEl || !layer) {
+      setView(DEFAULT_VIEW);
+      return;
+    }
+    const area = viewportEl.getBoundingClientRect();
+    const box = contentEl.getBoundingClientRect();
+    const layerBox = layer.getBoundingClientRect();
+    if (area.width === 0 || box.width === 0 || layer.offsetWidth === 0) return;
+    const shown = layerBox.width / layer.offsetWidth;
+    const px = (box.left + box.width / 2 - (layerBox.left + layerBox.width / 2)) / shown;
+    const py = (box.top + box.height / 2 - (layerBox.top + layerBox.height / 2)) / shown;
+    const fit = Math.min(
+      (area.width - FIT_MARGIN * 2) / (box.width / shown),
+      (area.height - FIT_MARGIN * 2) / (box.height / shown),
+    );
+    const scale = Math.min(Math.max(fit, MIN_SCALE), 1);
+    setView({ x: -scale * px, y: -scale * py, scale });
+  }, [viewportEl, contentEl]);
 
   const zoomIn = useCallback(() => {
     setView(v => ({ ...v, scale: Math.min(v.scale + ZOOM_STEP, MAX_SCALE) }));

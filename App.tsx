@@ -44,6 +44,8 @@ const App: React.FC = () => {
   } = useComputer();
 
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
+  // The board (all panels): the view is fitted to it on load and by the reset button.
+  const [boardEl, setBoardEl] = useState<HTMLDivElement | null>(null);
 
   const {
     view,
@@ -55,7 +57,20 @@ const App: React.FC = () => {
     resetView,
     zoomIn,
     zoomOut,
-  } = usePanZoom(undefined, viewportEl);
+  } = usePanZoom(undefined, viewportEl, boardEl);
+
+  // Fit the whole board once it has been laid out (panel sizes settle after
+  // the first render). The flag is set inside the timer so StrictMode's
+  // double-run effect cannot skip the fit.
+  const initialFitDone = useRef(false);
+  useEffect(() => {
+    if (!viewportEl || !boardEl || initialFitDone.current) return;
+    const id = setTimeout(() => {
+      initialFitDone.current = true;
+      resetView();
+    }, 150);
+    return () => clearTimeout(id);
+  }, [viewportEl, boardEl, resetView]);
 
   const [aiPrompt, setAiPrompt] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -397,7 +412,7 @@ const App: React.FC = () => {
             <button
               onClick={resetView}
               className="p-1.5 hover:bg-white/10 rounded text-neutral-300 hover:text-white transition-colors cursor-pointer"
-              title="Reset View"
+              title="Fit board to view"
             >
               <Maximize size={18} />
             </button>
@@ -411,6 +426,7 @@ const App: React.FC = () => {
 
           {/* Transform Container */}
           <div
+            data-pan-zoom-layer
             className="w-full h-full flex items-center justify-center origin-center"
             style={{
               transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
@@ -427,77 +443,70 @@ const App: React.FC = () => {
               }}>
             </div>
 
-            {/* Content */}
-            <div className="relative w-full max-w-450 mx-auto flex flex-col gap-16 z-10 p-20 mt-12">
-              <div className="flex flex-col xl:flex-row gap-10 justify-center items-center xl:items-start">
+            {/* Content: sized to the board (it lives on a pan/zoom canvas) */}
+            <div className="relative w-max mx-auto flex flex-col gap-16 z-10 p-20 mt-12">
+              <div ref={setBoardEl} className="flex flex-row gap-10 justify-center items-start">
 
-                {/* Columns 1+2 group: CPU/VIA | Clock/EEPROM with ACIA centered below */}
+                {/* Main area: both video systems side by side, the smaller modules below */}
                 <div className="flex flex-col gap-10 items-center">
-                  <div className="flex flex-col xl:flex-row gap-10 items-center xl:items-start">
+                  <div className="flex flex-row gap-10 items-start">
+                    <TiaBreakout
+                      tia={state.tia}
+                      computerRef={computerRef}
+                      onToggleFormat={toggleTiaFormat}
+                      onToggleColor={() => handleConsoleInput('COLOR', state.tia.config.colorMode !== 'COLOR')}
+                      onToggleDiff0={() => handleConsoleInput('DIFF0', state.tia.config.difficulty0 !== 'A')}
+                      onToggleDiff1={() => handleConsoleInput('DIFF1', state.tia.config.difficulty1 !== 'A')}
+                      onToggleScanlineLimit={toggleTiaScanlineLimit}
+                      onReset={(p) => handleConsoleInput('RESET', p)}
+                      onSelect={(p) => handleConsoleInput('SELECT', p)}
+                      onPower={handleRun}
+                      isPowered={isRunning && !!loadedRomName}
+                      onJoystick={handleJoystick}
+                      onToggleAudio={toggleTiaAudio}
+                      audioEnabled={audioEnabled}
+                    />
 
-                    {/* Column 1: CPU & VIA */}
+                    <Crtc6845Board
+                      computerRef={computerRef}
+                      crtc={state?.crtc}
+                    />
+                  </div>
+
+                  {/* Smaller modules: CPU | EEPROM/CART over Clock | VIA | ACIA */}
+                  <div className="flex flex-row gap-10 items-start justify-center">
+                    <CpuBreakout cpu={state.cpu} lastInstruction={state.lastInstruction} />
+
                     <div className="flex flex-col gap-10 items-center">
-                      <CpuBreakout cpu={state.cpu} lastInstruction={state.lastInstruction} />
-
-                      <ViaBreakout
-                        portA={state.via.portA}
-                        portB={state.via.portB}
-                        ddrA={state.via.ddrA}
-                        ddrB={state.via.ddrB}
-                      />
-                    </div>
-
-                    {/* Column 2: Clock & EEPROM/CART */}
-                    <div className="flex flex-col gap-10 items-center">
-                      <ClockBreakout
-                        isRunning={isRunning}
-                        clockSpeed={clockSpeed}
-                        cycles={state.cycles}
-                      />
-
                       <RomBreakout
                         addressBus={state.bus.address}
                         onLoadRom={handleLoadRom}
                         loadedRomName={loadedRomName}
                       />
+
+                      <ClockBreakout
+                        isRunning={isRunning}
+                        clockSpeed={clockSpeed}
+                        cycles={state.cycles}
+                      />
                     </div>
 
+                    <ViaBreakout
+                      portA={state.via.portA}
+                      portB={state.via.portB}
+                      ddrA={state.via.ddrA}
+                      ddrB={state.via.ddrB}
+                    />
+
+                    <AciaBreakout
+                      acia={state.acia}
+                      onSendChar={sendSerialChar}
+                      onClearTerminal={clearAciaTxBuffer}
+                    />
                   </div>
-
-                  {/* ACIA centered below VIA and EEPROM/CART */}
-                  <AciaBreakout
-                    acia={state.acia}
-                    onSendChar={sendSerialChar}
-                    onClearTerminal={clearAciaTxBuffer}
-                  />
                 </div>
 
-                {/* Column 3: TIA (Atari TV) & 6845 CRTC */}
-                <div className="flex flex-col gap-10 items-center">
-                  <TiaBreakout
-                    tia={state.tia}
-                    computerRef={computerRef}
-                    onToggleFormat={toggleTiaFormat}
-                    onToggleColor={() => handleConsoleInput('COLOR', state.tia.config.colorMode !== 'COLOR')}
-                    onToggleDiff0={() => handleConsoleInput('DIFF0', state.tia.config.difficulty0 !== 'A')}
-                    onToggleDiff1={() => handleConsoleInput('DIFF1', state.tia.config.difficulty1 !== 'A')}
-                    onToggleScanlineLimit={toggleTiaScanlineLimit}
-                    onReset={(p) => handleConsoleInput('RESET', p)}
-                    onSelect={(p) => handleConsoleInput('SELECT', p)}
-                    onPower={handleRun}
-                    isPowered={isRunning && !!loadedRomName}
-                    onJoystick={handleJoystick}
-                    onToggleAudio={toggleTiaAudio}
-                    audioEnabled={audioEnabled}
-                  />
-
-                  <Crtc6845Board
-                    computerRef={computerRef}
-                    crtc={state?.crtc}
-                  />
-                </div>
-
-                {/* Column 4: LCD & TIA Audio */}
+                {/* Right column: LCD & TIA Audio */}
                 <div className="flex flex-col gap-10 items-center">
                   <div className="visualizer-panel bg-[#151515] p-6 rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.6)] border border-neutral-800 flex flex-col items-center cursor-default">
                     <LcdDisplay lines={state.lcd.lines} />
