@@ -324,8 +324,9 @@ export class Computer {
   }
 
   // CRTC 6845 Methods
-  public getCrtcFrameBuffer(): Uint32Array {
-    return this.crtc.renderFrame();
+  /** Render the 6845 screen (0xFFRRGGBB pixels) with the given phosphor colours (0xRRGGBB). */
+  public getCrtcFrameBuffer(fg?: number, bg?: number): Uint32Array {
+    return this.crtc.renderFrame(fg, bg);
   }
 
   public getCrtcState(): CrtcState {

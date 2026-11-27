@@ -31,12 +31,40 @@ const REGISTER_INFO = [
 
 type TabType = 'display' | 'registers' | 'terminal';
 
-// CRT phosphor colors
+// CRT phosphor colors, 0xRRGGBB.
 const PHOSPHOR_COLORS = {
-  green: { fg: 0xFF33FF66, bg: 0xFF0A1A0A, name: 'P1 Green' },
-  amber: { fg: 0xFF00BBFF, bg: 0xFF0A0A00, name: 'P3 Amber' },
-  white: { fg: 0xFFE0E0E0, bg: 0xFF101010, name: 'P4 White' },
+  green: { fg: 0x33FF66, bg: 0x0A1A0A, name: 'P1 Green' },
+  amber: { fg: 0xFFB000, bg: 0x140C00, name: 'P3 Amber' },
+  white: { fg: 0xE0E0E0, bg: 0x101010, name: 'P4 White' },
 };
+
+const cssColor = (rgb: number) => `#${rgb.toString(16).padStart(6, '0')}`;
+
+// Display scale. 1x shows the 6845 raster with each scanline doubled (an
+// 80x25 screen of 640x200 pixels becomes 640x400), like an 80-column monitor.
+const SCALE_OPTIONS = [1, 1.5, 2, 3] as const;
+type ScaleOption = typeof SCALE_OPTIONS[number];
+
+// Keys typed on the screen go to the 6551 ACIA receiver, where programs such
+// as Microsoft BASIC read them.
+function keyToAscii(e: React.KeyboardEvent): number | null {
+  if (e.ctrlKey && e.key.length === 1) {
+    const c = e.key.toUpperCase().charCodeAt(0);
+    return c >= 64 && c <= 95 ? c - 64 : null; // Ctrl-C = 3, ...
+  }
+  switch (e.key) {
+    case 'Enter': return 13;
+    case 'Backspace': return 8;
+    case 'Delete': return 127;
+    case 'Escape': return 27;
+    case 'Tab': return 9;
+  }
+  if (e.key.length === 1 && !e.metaKey && !e.altKey) {
+    const c = e.key.charCodeAt(0);
+    return c < 128 ? c : null;
+  }
+  return null;
+}
 
 export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -47,7 +75,8 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
   const [localRegisters, setLocalRegisters] = useState<number[]>([
     95, 80, 82, 0x28, 31, 0, 25, 28, 0, 7, 0x60, 7, 0, 0, 0, 0
   ]);
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState<ScaleOption>(1);
+  const [screenFocused, setScreenFocused] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Clear focus highlight when switching away from terminal tab
@@ -152,33 +181,30 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
       }
 
       // Get framebuffer from computer or render standalone
+      const { fg, bg } = PHOSPHOR_COLORS[phosphorColor];
       if (computerRef?.current) {
-        const frameBuffer = computerRef.current.getCrtcFrameBuffer();
+        const frameBuffer = computerRef.current.getCrtcFrameBuffer(fg, bg);
         const imgData = ctx.createImageData(canvasWidth, canvasHeight);
         const data = imgData.data;
 
         for (let y = 0; y < canvasHeight; y++) {
           for (let x = 0; x < canvasWidth; x++) {
-            const srcIdx = y * 800 + x;
+            const color = frameBuffer[y * 800 + x];   // 0xFFRRGGBB
             const dstIdx = (y * canvasWidth + x) * 4;
-            const color = frameBuffer[srcIdx];
-
-            // ABGR to RGBA
-            data[dstIdx] = (color >> 16) & 0xFF;     // R
-            data[dstIdx + 1] = (color >> 8) & 0xFF;  // G
-            data[dstIdx + 2] = color & 0xFF;         // B
-            data[dstIdx + 3] = 255;                  // A
+            data[dstIdx] = (color >> 16) & 0xFF;
+            data[dstIdx + 1] = (color >> 8) & 0xFF;
+            data[dstIdx + 2] = color & 0xFF;
+            data[dstIdx + 3] = 255;
           }
         }
 
         ctx.putImageData(imgData, 0, 0);
       } else {
         // Standalone mode - draw test pattern
-        const { fg, bg } = PHOSPHOR_COLORS[phosphorColor];
-        ctx.fillStyle = `#${(bg & 0xFFFFFF).toString(16).padStart(6, '0')}`;
+        ctx.fillStyle = cssColor(bg);
         ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
-        ctx.fillStyle = `#${(fg & 0xFFFFFF).toString(16).padStart(6, '0')}`;
+        ctx.fillStyle = cssColor(fg);
         ctx.font = '8px monospace';
 
         // Draw test pattern with current settings
@@ -254,18 +280,35 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
 
   // Cycle scale
   const cycleScale = () => {
-    setScale(prev => (prev % 3) + 1);
+    const i = SCALE_OPTIONS.indexOf(scale);
+    setScale(SCALE_OPTIONS[(i + 1) % SCALE_OPTIONS.length]);
   };
 
-  const displayWidth = Math.min(640, derived.pixelWidth) * scale;
-  const displayHeight = Math.min(200, derived.pixelHeight) * scale;
+  // Screen keyboard: forward keys to the ACIA receiver while the screen has focus.
+  const handleScreenKeyDown = useCallback((e: React.KeyboardEvent) => {
+    const code = keyToAscii(e);
+    if (code === null || !computerRef?.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    computerRef.current.sendSerialChar(code);
+  }, [computerRef]);
+
+  // The canvas holds the native raster (canvas size clamps to 800x400); CSS
+  // scales it, doubling scanlines. The panel is as wide as the screen at the
+  // chosen scale, with a floor that keeps the other tabs roomy.
+  const rasterWidth = Math.max(80, Math.min(800, derived.pixelWidth));
+  const rasterHeight = Math.max(80, Math.min(400, derived.pixelHeight));
+  const displayWidth = Math.round(rasterWidth * scale);
+  const displayHeight = Math.round(rasterHeight * 2 * scale);
+  const panelWidth = Math.max(displayWidth + 40, 600);
 
   return (
     <div
       role="application"
       aria-label="CRTC 6845 Terminal - Press keys to type"
       ref={rootRef}
-      className={`visualizer-panel relative bg-[#141414] p-4 rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.6)] border flex flex-col gap-3 w-120 cursor-default outline-none transition-colors ${isFocused ? 'border-cyan-600' : 'border-neutral-800'}`}
+      className={`visualizer-panel relative bg-[#141414] p-4 rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.6)] border flex flex-col gap-3 cursor-default outline-none transition-colors ${isFocused || screenFocused ? 'border-cyan-600' : 'border-neutral-800'}`}
+      style={{ width: panelWidth }}
       tabIndex={activeTab === 'terminal' ? 0 : undefined}
       onFocus={activeTab === 'terminal' ? () => setIsFocused(true) : undefined}
       onBlur={() => setIsFocused(false)}
@@ -327,13 +370,21 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
       {/* Tab Content */}
       {activeTab === 'display' && (
         <div className="flex flex-col gap-3">
-          {/* CRT Display */}
-          <div className="relative bg-black rounded-lg border-4 border-[#222] shadow-[inset_0_0_30px_rgba(0,0,0,1)] overflow-hidden">
+          {/* CRT Display. Focusable: keys typed here go to the ACIA receiver. */}
+          <div
+            role="textbox"
+            aria-label="6845 screen - click and type to send keys to the 6551 ACIA"
+            tabIndex={0}
+            onKeyDown={handleScreenKeyDown}
+            onFocus={() => setScreenFocused(true)}
+            onBlur={() => setScreenFocused(false)}
+            className={`relative self-center bg-black rounded-lg border-4 shadow-[inset_0_0_30px_rgba(0,0,0,1)] overflow-hidden outline-none cursor-text ${screenFocused ? 'border-cyan-700' : 'border-[#222]'}`}
+          >
             <canvas
               ref={canvasRef}
-              className="bg-black"
+              className="bg-black block"
               style={{
-                imageRendering: 'pixelated',
+                imageRendering: Number.isInteger(scale) ? 'pixelated' : 'auto',
                 width: `${displayWidth}px`,
                 height: `${displayHeight}px`,
               }}
@@ -368,6 +419,9 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
             </span>
             <span>RES: <span className="text-neutral-400">{derived.pixelWidth}×{derived.pixelHeight}</span></span>
             <span>FREQ: <span className="text-green-400">{derived.vFreq.toFixed(1)}Hz</span></span>
+            <span className={`ml-auto ${screenFocused ? 'text-cyan-400' : 'text-neutral-600'}`}>
+              {screenFocused ? 'KEYBOARD → ACIA $5000' : 'CLICK SCREEN TO TYPE'}
+            </span>
           </div>
 
           {/* Timing Info */}
@@ -426,36 +480,33 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
       )}
 
       {activeTab === 'registers' && (
-        <div className="flex gap-3">
+        <div className="flex gap-6 px-1">
           {/* Chip Visualization */}
-          <div className="flex flex-col items-center gap-2">
+          <div className="flex flex-col items-center gap-2 pt-1">
             <Chip name="MC6845" pins={40} className="h-40 w-14" />
-            <div className="text-[8px] text-neutral-500 text-center">
+            <div className="text-[9px] text-neutral-500 text-center font-mono">
               ADDR: ${crtc?.addressRegister?.toString(16).toUpperCase().padStart(2, '0') || '00'}
             </div>
           </div>
 
           {/* Registers Grid */}
-          <div className="flex-1 grid grid-cols-2 gap-1">
+          <div className="flex-1 grid grid-cols-2 gap-x-6 gap-y-2 content-start">
             {REGISTER_INFO.map(info => (
-              <div key={info.id} className="flex items-center justify-between gap-1 bg-black/40 border border-neutral-700 rounded px-1.5 py-0.5">
-                <div className="flex items-center gap-1">
-                  <span className={`text-[8px] font-mono text-${info.color}-400`}>{info.name}</span>
-                  <span className="text-[7px] text-neutral-500 truncate" style={{maxWidth: 50}}>{info.label}</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min={0}
-                    max={255}
-                    value={registers[info.id] || 0}
-                    onChange={e => updateRegister(info.id, Number(e.target.value) || 0)}
-                    className="w-10 bg-black/70 border border-neutral-700 rounded px-1 py-0.5 text-[9px] text-neutral-100 text-right"
-                  />
-                  <span className="text-[8px] text-neutral-500 font-mono w-5">
-                    {(registers[info.id] || 0).toString(16).toUpperCase().padStart(2, '0')}
-                  </span>
-                </div>
+              <div key={info.id} className="flex items-center gap-3 bg-black/40 border border-neutral-700 rounded-md px-3 py-1.5">
+                <span className={`w-7 shrink-0 text-[10px] font-mono font-bold text-${info.color}-400`}>{info.name}</span>
+                <span className="flex-1 text-[9px] text-neutral-400 whitespace-nowrap">{info.label}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={255}
+                  value={registers[info.id] || 0}
+                  onChange={e => updateRegister(info.id, Number(e.target.value) || 0)}
+                  aria-label={`${info.name} ${info.label}`}
+                  className="w-14 bg-black/70 border border-neutral-700 rounded px-1.5 py-0.5 text-[10px] text-neutral-100 text-right font-mono"
+                />
+                <span className="w-6 text-[9px] text-neutral-500 font-mono text-right">
+                  {(registers[info.id] || 0).toString(16).toUpperCase().padStart(2, '0')}
+                </span>
               </div>
             ))}
           </div>

@@ -99,6 +99,12 @@ const REGISTER_MASKS = [
   0xFF  // R17 - 8 bits (read only)
 ];
 
+const VRAM_SIZE = 0x800;
+const VRAM_MASK = VRAM_SIZE - 1;
+
+/** Default P1 green phosphor (0xRRGGBB foreground / background). */
+export const DEFAULT_PHOSPHOR = { fg: 0x33FF66, bg: 0x0A1A0A };
+
 export class CRTC6845 {
   private registers: number[] = [...DEFAULT_REGISTERS];
   private addressRegister = 0;
@@ -129,8 +135,12 @@ export class CRTC6845 {
   // Character clock
   private charClockMHz = 1;
 
-  // Video RAM (for standalone visualization - 4KB)
-  private videoRam: Uint8Array = new Uint8Array(4096);
+  // Video RAM: the 2 KB the bus decodes at $4000-$47FF. The 6845's 14-bit
+  // memory address wraps through it (MA & $7FF), like on a real board.
+  private videoRam: Uint8Array = new Uint8Array(VRAM_SIZE);
+
+  // Frames presented so far; drives the cursor blink (R10 bits 5-6).
+  private renderCount = 0;
 
   // Character ROM (8x8 font - 256 chars * 8 bytes each)
   private charRom: Uint8Array = new Uint8Array(2048);
@@ -344,12 +354,12 @@ export class CRTC6845 {
 
   // Write to video RAM (for standalone mode)
   public writeVideoRam(addr: number, val: number) {
-    this.videoRam[addr & 0x0FFF] = val;
+    this.videoRam[addr & VRAM_MASK] = val;
   }
 
   // Read from video RAM
   public readVideoRam(addr: number): number {
-    return this.videoRam[addr & 0x0FFF];
+    return this.videoRam[addr & VRAM_MASK];
   }
 
   // Set character clock frequency
@@ -471,57 +481,50 @@ export class CRTC6845 {
     }
   }
 
-  // Render the current frame to framebuffer
-  public renderFrame(): Uint32Array {
+  /**
+   * Render the visible character matrix into the 800x400 framebuffer as
+   * 0xFFRRGGBB pixels, using the given phosphor colours (0xRRGGBB). Call once
+   * per presented frame: it also advances the cursor blink, which on the 6845
+   * runs at 1/16 (R10 mode 2) or 1/32 (mode 3) of the field rate.
+   */
+  public renderFrame(fg = DEFAULT_PHOSPHOR.fg, bg = DEFAULT_PHOSPHOR.bg): Uint32Array {
     const timing = this.getDerivedTiming();
     const { hDisplayed, vDisplayed, maxScanline } = timing;
 
     const startAddr = (this.registers[12] << 8) | this.registers[13];
-    const cursorAddr = (this.registers[14] << 8) | this.registers[15];
+    const cursorAddr = ((this.registers[14] << 8) | this.registers[15]) & 0x3FFF;
     const cursorStart = this.registers[10] & 0x1F;
     const cursorEnd = this.registers[11] & 0x1F;
     const cursorMode = (this.registers[10] >> 5) & 0x03;
 
-    // Determine cursor visibility
+    this.renderCount++;
     let cursorOn = true;
-    if (cursorMode === 1) cursorOn = false; // Cursor off
-    if (cursorMode === 2 || cursorMode === 3) cursorOn = this.cursorBlinkState; // Blink
+    if (cursorMode === 1) cursorOn = false;                                 // cursor off
+    else if (cursorMode === 2) cursorOn = (this.renderCount & 8) === 0;     // 16-field period
+    else if (cursorMode === 3) cursorOn = (this.renderCount & 16) === 0;    // 32-field period
+    this.cursorBlinkState = cursorOn;
 
-    // Colors (green phosphor CRT look)
-    const fgColor = 0xFF33FF66; // Green (ABGR)
-    const bgColor = 0xFF0A1A0A; // Dark green-black
+    const fgColor = (0xFF000000 | fg) >>> 0;
+    const bgColor = (0xFF000000 | bg) >>> 0;
 
-    // Render each character
     for (let row = 0; row < vDisplayed; row++) {
       for (let col = 0; col < hDisplayed; col++) {
-        const charAddr = (startAddr + row * hDisplayed + col) & 0x0FFF;
-        const charCode = this.videoRam[charAddr];
+        // 14-bit memory address from the 6845, decoded into 2 KB of VRAM.
+        const ma = (startAddr + row * hDisplayed + col) & 0x3FFF;
+        const charCode = this.videoRam[ma & VRAM_MASK];
+        const isCursor = cursorOn && ma === cursorAddr;
 
-        // Check if cursor is at this position
-        const isCursor = (startAddr + row * hDisplayed + col) === cursorAddr && cursorOn;
-
-        // Render character (8 scanlines)
         for (let scanline = 0; scanline < maxScanline; scanline++) {
           const charData = this.charRom[charCode * 8 + (scanline & 7)];
-
-          // Check cursor scanline range
           const cursorHere = isCursor && scanline >= cursorStart && scanline <= cursorEnd;
-
-          // Render 8 pixels
+          const y = row * maxScanline + scanline;
+          if (y >= 400) continue;
           for (let px = 0; px < 8; px++) {
-            const pixelOn = (charData >> (7 - px)) & 1;
             const x = col * 8 + px;
-            const y = row * maxScanline + scanline;
-
-            if (x < 800 && y < 400) {
-              const idx = y * 800 + x;
-              if (cursorHere) {
-                // XOR cursor with character
-                this.frameBuffer[idx] = pixelOn ? bgColor : fgColor;
-              } else {
-                this.frameBuffer[idx] = pixelOn ? fgColor : bgColor;
-              }
-            }
+            if (x >= 800) continue;
+            const pixelOn = ((charData >> (7 - px)) & 1) === 1;
+            // The cursor inverts the character cell's scanlines it covers.
+            this.frameBuffer[y * 800 + x] = pixelOn !== cursorHere ? fgColor : bgColor;
           }
         }
       }
@@ -548,7 +551,7 @@ export class CRTC6845 {
         const currentRow = Math.floor(cursorAddr / timing.hDisplayed);
         cursorAddr = (currentRow + 1) * timing.hDisplayed;
       } else {
-        this.videoRam[cursorAddr & 0x0FFF] = code;
+        this.videoRam[cursorAddr & VRAM_MASK] = code;
         cursorAddr++;
       }
 
