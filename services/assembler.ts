@@ -1,6 +1,9 @@
 
 // Robust 2-Pass Assembler for 6502
-// Supports Ben Eater style syntax
+// Supports Ben Eater style syntax. Sources in MACRO-10 / M6502 syntax
+// (Microsoft BASIC) are routed to the MACRO-10 assembler instead.
+
+import { assembleMacro10, isMacro10Source } from './macro10';
 
 const MNEMONICS = new Set([
   'ADC', 'AND', 'ASL', 'BCC', 'BCS', 'BEQ', 'BIT', 'BMI', 'BNE', 'BPL', 'BRK',
@@ -79,6 +82,33 @@ export interface AssembledOutput {
   mapping: Record<number, string>;
   lineMapping: Record<number, number>; // Maps PC -> Line Index
   error?: string;
+}
+
+const ROM_BASE = 0x8000;
+
+/**
+ * Sources written for MACRO-10 + M6502 (Microsoft BASIC's m6502.asm) are
+ * built by the MACRO-10 assembler; the 32 KB EEPROM image ($8000-$FFFF) is
+ * taken from its full memory image, and the program must supply its own
+ * reset vector there.
+ */
+function assembleMacro10Rom(source: string): AssembledOutput {
+  const r = assembleMacro10(source);
+  if (r.errors.length > 0) {
+    const shown = r.errors.slice(0, 5).map(e => `line ${e.line + 1}: ${e.message}`).join('\n');
+    const more = r.errors.length > 5 ? `\n(+${r.errors.length - 5} more)` : '';
+    return { binary: new Uint8Array(0), mapping: {}, lineMapping: {}, error: `MACRO-10: ${shown}${more}` };
+  }
+  const binary = r.image.slice(ROM_BASE);
+  for (let a = ROM_BASE; a <= 0xFFFF; a++) {
+    if (!r.written[a]) binary[a - ROM_BASE] = 0xFF; // erased EEPROM
+  }
+  if (!r.written[0xFFFC] || !r.written[0xFFFD]) {
+    return { binary: new Uint8Array(0), mapping: {}, lineMapping: {}, error: 'MACRO-10: the program does not set the reset vector at $FFFC' };
+  }
+  const lineMapping: Record<number, number> = {};
+  for (const [pc, line] of r.lineMap) lineMapping[pc] = line;
+  return { binary, mapping: {}, lineMapping };
 }
 
 const parseOperand = (op: string, labels: Record<string, number>): { value: number, mode: AddressingMode } | null => {
@@ -223,6 +253,7 @@ const parseByteData = (dataStr: string): number[] => {
 };
 
 export const assemble = (source: string): AssembledOutput => {
+  if (isMacro10Source(source)) return assembleMacro10Rom(source);
   const binary = new Uint8Array(32768).fill(0xEA); // Fill with NOP
   const mapping: Record<number, string> = {};
   const lineMapping: Record<number, number> = {};

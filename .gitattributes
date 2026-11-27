@@ -1,0 +1,8 @@
+# Microsoft BASIC-M6502: keep the upstream files (and the port derived from
+# them) byte-for-byte, CRLF line endings included, so they can be compared
+# directly against https://github.com/microsoft/BASIC-M6502.
+examples/microsoft-basic/m6502.asm -text
+examples/microsoft-basic/m6502-lab.asm -text
+examples/microsoft-basic/m6502-lab.patch -text
+examples/microsoft-basic/LICENSE -text
+examples/microsoft-basic/README.md -text

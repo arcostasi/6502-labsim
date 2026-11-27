@@ -218,22 +218,33 @@ export function useComputer(): UseComputerReturn {
       // Regular code example - fully eject any loaded ROM and reset computer
       setIsRunning(false);
       setLoadedRomName(null);
-      setClockSpeed(ClockSpeed.MEDIUM);
-      setSourceCode(example.code);
+      setClockSpeed(example.clockSpeed ?? ClockSpeed.MEDIUM);
 
-      // Reset the computer with the new code after state updates flush
-      setTimeout(() => {
-        compRef.current.clearAciaTxBuffer();
-        const { binary, error: assembleError, lineMapping: mapping } = assemble(example.code);
-        if (assembleError) {
-          setError(assembleError);
-          return;
-        }
-        compRef.current.reset(binary);
-        setLastAssembledCode(example.code);
-        setLineMapping(mapping);
-        syncState();
-      }, 50);
+      const assembleAndReset = (code: string) => {
+        setSourceCode(code);
+        // Reset the computer with the new code after state updates flush
+        setTimeout(() => {
+          compRef.current.clearAciaTxBuffer();
+          const { binary, error: assembleError, lineMapping: mapping } = assemble(code);
+          if (assembleError) {
+            setError(assembleError);
+            return;
+          }
+          compRef.current.reset(binary);
+          setLastAssembledCode(code);
+          setLineMapping(mapping);
+          syncState();
+        }, 50);
+      };
+
+      if (example.loadCode) {
+        setSourceCode('; Loading source...');
+        example.loadCode()
+          .then(code => assembleAndReset(code.replace(/\r\n?/g, '\n')))
+          .catch(err => setError(`Failed to load example source: ${String(err)}`));
+      } else {
+        assembleAndReset(example.code);
+      }
     }
   }, [syncState, handleLoadRom]);
 
@@ -324,11 +335,20 @@ export function useComputer(): UseComputerReturn {
       }
 
       if (cyclesToRun > 0) {
-        for (let i = 0; i < cyclesToRun; i++) {
+        // clock() runs one whole instruction (2-7 cycles): advance by real CPU
+        // cycles, not by calls, so "1 MHz" really is one million cycles/s.
+        const startCycles = compRef.current.getCycles();
+        const goal = startCycles + cyclesToRun;
+        let guard = cyclesToRun + 16;
+        while (compRef.current.getCycles() < goal && guard-- > 0) {
           compRef.current.clock();
         }
-        executedCycles += cyclesToRun;
-        syncState();
+        executedCycles += compRef.current.getCycles() - startCycles;
+        // Re-render at most ~30 times a second; the loop itself ticks every 4 ms.
+        if (now - lastSyncTime > 33) {
+          syncState();
+          lastSyncTime = now;
+        }
       }
     };
 

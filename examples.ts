@@ -1,4 +1,6 @@
 
+import { ClockSpeed } from './types';
+
 export interface CodeExample {
   id: string;
   name: string;
@@ -6,6 +8,10 @@ export interface CodeExample {
   code: string;
   type?: 'code' | 'rom';
   romPath?: string;
+  /** Large sources are fetched on demand instead of living in this bundle. */
+  loadCode?: () => Promise<string>;
+  /** Clock the example needs (defaults to 10 Hz, good for watching the bus). */
+  clockSpeed?: ClockSpeed;
 }
 
 export const CODE_EXAMPLES: CodeExample[] = [
@@ -1028,6 +1034,19 @@ PROMPT_MSG:
   }
 ];
 
+// Microsoft BASIC M6502 1.1 (1978), built from Microsoft's MACRO-10 source by
+// the lab's MACRO-10 assembler. See examples/microsoft-basic/LAB.md.
+export const SOURCE_EXAMPLES: CodeExample[] = [
+  {
+    id: 'ms-basic',
+    name: 'Microsoft BASIC 1.1 (1978)',
+    description: 'Microsoft BASIC-M6502 built from its original source; type on the 6845 CRTC screen',
+    code: '',
+    loadCode: () => import('./examples/microsoft-basic/m6502-lab.asm?raw').then(m => m.default),
+    clockSpeed: ClockSpeed.MHZ1,
+  },
+];
+
 export const ROM_EXAMPLES: CodeExample[] = [
   {
     id: 'atari-colorbar',
@@ -1039,6 +1058,6 @@ export const ROM_EXAMPLES: CodeExample[] = [
   },
 ];
 
-export const ALL_EXAMPLES: CodeExample[] = [...CODE_EXAMPLES, ...ROM_EXAMPLES];
+export const ALL_EXAMPLES: CodeExample[] = [...CODE_EXAMPLES, ...SOURCE_EXAMPLES, ...ROM_EXAMPLES];
 
 export const DEFAULT_EXAMPLE_ID = 'lcd-hello';
