@@ -31,14 +31,22 @@ const REGISTER_INFO = [
 
 type TabType = 'display' | 'registers' | 'terminal';
 
-// CRT phosphor colors, 0xRRGGBB.
+// Monochrome monitor phosphors of the 1970s and 80s, 0xRRGGBB. `bg` is the
+// faint glow of the unlit screen, also used for the overscan border.
 const PHOSPHOR_COLORS = {
-  green: { fg: 0x33FF66, bg: 0x0A1A0A, name: 'P1 Green' },
-  amber: { fg: 0xFFB000, bg: 0x140C00, name: 'P3 Amber' },
-  white: { fg: 0xE0E0E0, bg: 0x101010, name: 'P4 White' },
+  green: { fg: 0x33FF66, bg: 0x08160A, name: 'P1 Green', label: 'GREEN', note: 'Classic green terminal phosphor' },
+  lime: { fg: 0xA6FF3C, bg: 0x0C1405, name: 'P39 Lime', label: 'LIME', note: 'Yellow-green, long-persistence phosphor' },
+  amber: { fg: 0xFFB000, bg: 0x140C00, name: 'P3 Amber', label: 'AMBER', note: 'Amber phosphor, easy on the eyes' },
+  orange: { fg: 0xFF6A1A, bg: 0x170800, name: 'Orange Plasma', label: 'ORANGE', note: 'Orange gas-plasma display' },
+  white: { fg: 0xE6EEFF, bg: 0x0D1014, name: 'P4 White', label: 'WHITE', note: 'Bluish-white phosphor of TVs and terminals' },
+  paper: { fg: 0xEFE7D2, bg: 0x171511, name: 'Paper White', label: 'PAPER', note: 'Warm paper-white monitor' },
+  gray: { fg: 0xA9ADB2, bg: 0x0E0F10, name: 'P4 Gray', label: 'GRAY', note: 'Dimmed white, low-contrast monitor' },
 };
+type PhosphorKey = keyof typeof PHOSPHOR_COLORS;
+const PHOSPHOR_KEYS = Object.keys(PHOSPHOR_COLORS) as PhosphorKey[];
 
 const cssColor = (rgb: number) => `#${rgb.toString(16).padStart(6, '0')}`;
+const rgba = (rgb: number, a: number) => `rgba(${(rgb >> 16) & 255}, ${(rgb >> 8) & 255}, ${rgb & 255}, ${a})`;
 
 // Display scale. 1x shows the 6845 raster with each scanline doubled (an
 // 80x25 screen of 640x200 pixels becomes 640x400), like an 80-column monitor.
@@ -68,9 +76,11 @@ function keyToAscii(e: React.KeyboardEvent): number | null {
 
 export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Blurred copy of the screen drawn over it: the phosphor glow (bloom).
+  const bloomRef = useRef<HTMLCanvasElement>(null);
   const [activeTab, setActiveTab] = useState<TabType>('display');
   const [charClockMHz, setCharClockMHz] = useState(1);
-  const [phosphorColor, setPhosphorColor] = useState<keyof typeof PHOSPHOR_COLORS>('green');
+  const [phosphorColor, setPhosphorColor] = useState<PhosphorKey>('green');
   const [inputText, setInputText] = useState('');
   const [localRegisters, setLocalRegisters] = useState<number[]>([
     95, 80, 82, 0x28, 31, 0, 25, 28, 0, 7, 0x60, 7, 0, 0, 0, 0
@@ -179,6 +189,11 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
         canvas.width = canvasWidth;
         canvas.height = canvasHeight;
       }
+      const bloom = bloomRef.current;
+      if (bloom && (bloom.width !== canvasWidth || bloom.height !== canvasHeight)) {
+        bloom.width = canvasWidth;
+        bloom.height = canvasHeight;
+      }
 
       // Get framebuffer from computer or render standalone
       const { fg, bg } = PHOSPHOR_COLORS[phosphorColor];
@@ -232,6 +247,9 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
         }
       }
 
+      // The glow layer is the same image, blurred by CSS and screen-blended.
+      bloom?.getContext('2d')?.drawImage(canvas, 0, 0);
+
       animationId = requestAnimationFrame(renderFrame);
     };
 
@@ -271,13 +289,6 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
     }
   }, [computerRef]);
 
-  // Cycle phosphor color
-  const cyclePhosphor = () => {
-    const colors = Object.keys(PHOSPHOR_COLORS) as Array<keyof typeof PHOSPHOR_COLORS>;
-    const idx = colors.indexOf(phosphorColor);
-    setPhosphorColor(colors[(idx + 1) % colors.length]);
-  };
-
   // Cycle scale
   const cycleScale = () => {
     const i = SCALE_OPTIONS.indexOf(scale);
@@ -294,13 +305,20 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
   }, [computerRef]);
 
   // The canvas holds the native raster (canvas size clamps to 800x400); CSS
-  // scales it, doubling scanlines. The panel is as wide as the screen at the
-  // chosen scale, with a floor that keeps the other tabs roomy.
+  // scales it, doubling scanlines. Around it sits the overscan: the edge of a
+  // tube's face that the picture never reaches, so text never touches the
+  // bezel. The panel is as wide as the monitor at the chosen scale, with a
+  // floor that keeps the other tabs roomy.
   const rasterWidth = Math.max(80, Math.min(800, derived.pixelWidth));
   const rasterHeight = Math.max(80, Math.min(400, derived.pixelHeight));
   const displayWidth = Math.round(rasterWidth * scale);
   const displayHeight = Math.round(rasterHeight * 2 * scale);
-  const panelWidth = Math.max(displayWidth + 40, 600);
+  const overscanX = Math.round(displayWidth * 0.04);
+  const overscanY = Math.round(displayHeight * 0.05);
+  const BEZEL = 14;
+  const monitorWidth = displayWidth + overscanX * 2 + BEZEL * 2;
+  const panelWidth = Math.max(monitorWidth + 34, 600);
+  const phosphor = PHOSPHOR_COLORS[phosphorColor];
 
   return (
     <div
@@ -370,49 +388,118 @@ export const Crtc6845Board: React.FC<Crtc6845BoardProps> = ({ computerRef, crtc 
       {/* Tab Content */}
       {activeTab === 'display' && (
         <div className="flex flex-col gap-3">
-          {/* CRT Display. Focusable: keys typed here go to the ACIA receiver. */}
+          {/* Monitor: bezel around the tube face. */}
           <div
-            role="textbox"
-            aria-label="6845 screen - click and type to send keys to the 6551 ACIA"
-            tabIndex={0}
-            onKeyDown={handleScreenKeyDown}
-            onFocus={() => setScreenFocused(true)}
-            onBlur={() => setScreenFocused(false)}
-            className={`relative self-center bg-black rounded-lg border-4 shadow-[inset_0_0_30px_rgba(0,0,0,1)] overflow-hidden outline-none cursor-text ${screenFocused ? 'border-cyan-700' : 'border-[#222]'}`}
+            className="self-center rounded-[22px] border border-black bg-linear-to-b from-[#2b2b2b] to-[#181818] shadow-[0_8px_24px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.06)]"
+            style={{ padding: BEZEL }}
           >
-            <canvas
-              ref={canvasRef}
-              className="bg-black block"
-              style={{
-                imageRendering: Number.isInteger(scale) ? 'pixelated' : 'auto',
-                width: `${displayWidth}px`,
-                height: `${displayHeight}px`,
-              }}
-            />
-
-            {/* CRT Screen Curvature/Glow Effect */}
+            {/* Tube face. Focusable: keys typed here go to the ACIA receiver. */}
             <div
-              className="absolute inset-0 pointer-events-none rounded"
+              role="textbox"
+              aria-label="6845 screen - click and type to send keys to the 6551 ACIA"
+              tabIndex={0}
+              onKeyDown={handleScreenKeyDown}
+              onFocus={() => setScreenFocused(true)}
+              onBlur={() => setScreenFocused(false)}
+              className="relative overflow-hidden outline-none cursor-text transition-shadow"
               style={{
-                boxShadow: 'inset 0 0 60px rgba(0,0,0,0.5), inset 0 0 10px rgba(0,0,0,0.3)',
-                background: 'radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,0.3) 100%)'
+                padding: `${overscanY}px ${overscanX}px`,
+                background: cssColor(phosphor.bg),
+                borderRadius: `${Math.round(16 * scale)}px / ${Math.round(20 * scale)}px`,
+                boxShadow: screenFocused
+                  ? `0 0 0 2px #0e7490, inset 0 0 ${Math.round(40 * scale)}px rgba(0,0,0,0.85)`
+                  : `0 0 0 2px #0a0a0a, inset 0 0 ${Math.round(40 * scale)}px rgba(0,0,0,0.85)`,
               }}
-            />
+            >
+              <canvas
+                ref={canvasRef}
+                className="block"
+                style={{
+                  imageRendering: Number.isInteger(scale) ? 'pixelated' : 'auto',
+                  width: `${displayWidth}px`,
+                  height: `${displayHeight}px`,
+                }}
+              />
 
-            {/* Scanline overlay */}
-            <div
-              className="absolute inset-0 pointer-events-none"
-              style={{
-                background: `repeating-linear-gradient(0deg, transparent, transparent 1px, rgba(0, 0, 0, 0.2) 1px, rgba(0, 0, 0, 0.2) 2px)`,
-                backgroundSize: `100% ${scale * 2}px`,
-              }}
-            />
+              {/* Phosphor glow: the picture again, blurred and screen-blended. */}
+              <canvas
+                ref={bloomRef}
+                aria-hidden="true"
+                className="absolute pointer-events-none"
+                style={{
+                  left: overscanX,
+                  top: overscanY,
+                  width: `${displayWidth}px`,
+                  height: `${displayHeight}px`,
+                  filter: `blur(${(1.6 * scale).toFixed(1)}px)`,
+                  mixBlendMode: 'screen',
+                  opacity: 0.55,
+                }}
+              />
+
+              {/* Scanlines */}
+              <div
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  background: 'repeating-linear-gradient(0deg, transparent, transparent 1px, rgba(0, 0, 0, 0.22) 1px, rgba(0, 0, 0, 0.22) 2px)',
+                  backgroundSize: `100% ${scale * 2}px`,
+                }}
+              />
+
+              {/* Curved glass: darker corners, a faint reflection near the top. */}
+              <div
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  background: `radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0,0,0,0.45) 100%),
+                    linear-gradient(170deg, rgba(255,255,255,0.05) 0%, transparent 35%)`,
+                }}
+              />
+
+              {/* Typing hint, until the screen has the keyboard. */}
+              {!screenFocused && (
+                <div className="absolute bottom-2 left-1/2 -translate-x-1/2 pointer-events-none rounded-full bg-black/70 border border-neutral-700 px-3 py-1 text-[10px] font-mono tracking-wider text-neutral-300 animate-pulse">
+                  ⌨ CLICK THE SCREEN TO TYPE
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Monitor controls: phosphor selector, like the Video System's switch strip. */}
+          <div className="self-center flex items-end gap-4 rounded-lg border border-neutral-800 bg-[#0f0f0f] px-4 py-2 shadow-inner" style={{ width: monitorWidth }}>
+            <span className="self-center text-[9px] font-bold tracking-widest text-neutral-500">PHOSPHOR</span>
+            <div className="flex flex-1 justify-around">
+              {PHOSPHOR_KEYS.map(key => {
+                const p = PHOSPHOR_COLORS[key];
+                const active = key === phosphorColor;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    title={`${p.name}: ${p.note}`}
+                    aria-pressed={active}
+                    onClick={() => setPhosphorColor(key)}
+                    className="group flex flex-col items-center gap-1 cursor-pointer bg-transparent border-none p-0"
+                  >
+                    <span
+                      className="block h-4 w-4 rounded-full border transition-all"
+                      style={{
+                        background: `radial-gradient(circle at 35% 35%, ${cssColor(p.fg)}, ${rgba(p.fg, active ? 0.75 : 0.35)} 70%)`,
+                        borderColor: active ? cssColor(p.fg) : '#333',
+                        boxShadow: active ? `0 0 8px ${rgba(p.fg, 0.8)}` : 'none',
+                        opacity: active ? 1 : 0.55,
+                      }}
+                    />
+                    <span className={`text-[8px] font-mono tracking-wider ${active ? 'text-neutral-200' : 'text-neutral-600 group-hover:text-neutral-400'}`}>{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Display Controls */}
           <div className="flex gap-2 text-[9px] text-neutral-500 font-mono flex-wrap">
             <span>
-              PHOSPHOR: <button className="text-cyan-400 cursor-pointer hover:text-white bg-transparent border-none p-0 font-mono text-[9px]" onClick={cyclePhosphor}>{PHOSPHOR_COLORS[phosphorColor].name}</button>
+              PHOSPHOR: <span className="text-cyan-400">{phosphor.name}</span>
             </span>
             <span>
               SCALE: <button className="text-cyan-400 cursor-pointer hover:text-white bg-transparent border-none p-0 font-mono text-[9px]" onClick={cycleScale}>{scale}x</button>

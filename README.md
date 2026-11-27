@@ -59,7 +59,8 @@ Character-cell CRT controller (used in the BBC Micro, Amstrad CPC, etc.):
 - Renders a text-mode display from 2 KB of VRAM at `$4000`. The 6845's 14-bit memory address wraps through it, so the start-address registers (R12/R13) scroll the display as on real hardware.
 - Hardware cursor from R14/R15, with the R10/R11 shape and the 6845 blink modes (steady, off, 1/16 and 1/32 of the field rate).
 - **SCALE** control (1×, 1.5×, 2×, 3×) like the Video System. 1× doubles each scanline (an 80×25 screen of 640×200 pixels shows as 640×400), and the panel grows with the screen.
-- Three selectable phosphor colors: **P1 Green**, **P3 Amber**, **P4 White**.
+- A monitor-style screen: bezel, curved glass, an **overscan** border around the picture (text never touches the edge), scanlines, and a phosphor glow.
+- Seven phosphors of 1970s–80s monochrome monitors, chosen from the strip under the screen: **P1 Green**, **P39 Lime**, **P3 Amber**, **Orange Plasma**, **P4 White**, **Paper White** and **P4 Gray**.
 - **Keyboard**: click the screen and type. Keys go to the 6551 ACIA receiver, where programs (Microsoft BASIC, for instance) read them.
 - Configurable character clock frequency (MHz) and timing readout.
 - Register editor for R0–R15.
