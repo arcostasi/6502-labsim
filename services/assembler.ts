@@ -111,382 +111,435 @@ function assembleMacro10Rom(source: string): AssembledOutput {
   return { binary, mapping: {}, lineMapping };
 }
 
-const parseOperand = (op: string, labels: Record<string, number>): { value: number, mode: AddressingMode } | null => {
-  op = op.trim();
-  let mode: AddressingMode = 'absolute'; // Default
-  let valStr = op;
 
-  // Immediate
-  if (op.startsWith('#')) {
-    mode = 'immediate';
-    valStr = op.substring(1);
-  }
-  // Indirect
-  else if (op.startsWith('(') && op.endsWith(')')) {
-    mode = 'indirect';
-    valStr = op.substring(1, op.length - 1);
-  }
-  // Indexed Indirect (X)
-  else if (op.startsWith('(') && op.toUpperCase().endsWith(',X)')) {
-    mode = 'indirect_x';
-    valStr = op.substring(1, op.indexOf(','));
-  }
-  // Indirect Indexed (Y)
-  else if (op.startsWith('(') && op.toUpperCase().endsWith('),Y')) {
-    mode = 'indirect_y';
-    valStr = op.substring(1, op.indexOf(')'));
-  }
-  // Absolute/ZP X (case insensitive)
-  else if (op.toUpperCase().endsWith(',X')) {
-    mode = 'absolute_x'; // Potentially ZP_X, resolved by value check
-    valStr = op.substring(0, op.length - 2);
-  }
-  // Absolute/ZP Y (case insensitive)
-  else if (op.toUpperCase().endsWith(',Y')) {
-    mode = 'absolute_y'; // Potentially ZP_Y
-    valStr = op.substring(0, op.length - 2);
-  }
+// ---------------------------------------------------------------------------
+// Ben Eater-style syntax
+//
+//   NAME = expr            constant (may use constants defined above it)
+//   label:  / label        label (with or without the colon)
+//   .ORG expr              set the address
+//   .BYTE a, "text", ...   bytes and strings      (.DB)
+//   .WORD a, b, ...        16-bit little-endian   (.DW)
+//   .ASCII "text"          string                 (.TEXT)
+//   .ASCIIZ "text"         string + 0
+//   .RES n                 reserve n bytes (RAM variables: .ORG $0200 / X: .RES 2)
+//
+// Expressions: $hex, %binary, decimal, 'c' or "c", symbols and * (current
+// address), joined with + and -; a leading < or > takes the low or high byte.
+//
+// Both passes decide every instruction's size the same way: a zero-page
+// operand needs its value known when it is first seen (constants are defined
+// at the top), and a forward reference is always encoded as absolute. Pass 2
+// keeps the size pass 1 chose, so labels never shift between passes.
+// ---------------------------------------------------------------------------
 
-  // Accumulator
-  else if (op === 'A') {
-    return { value: 0, mode: 'accumulator' };
-  }
+class AsmError extends Error {}
 
-  // Parse Value
-  let value = 0;
+const SYMBOL_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const CONST_DEF_RE = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/;
+const LABEL_DEF_RE = /^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$/;
 
-  // Char literal: #'A' or "A"
-  if (valStr.startsWith("'") || valStr.startsWith('"')) {
-    // Normal char (empty/space char keeps value = 0)
-    if (valStr.length > 2) {
-        value = valStr.codePointAt(1) ?? 0;
-    }
-  }
-  // Binary
-  else if (valStr.startsWith('%')) {
-    value = Number.parseInt(valStr.substring(1), 2);
-  }
-  // Hex
-  else if (valStr.startsWith('$')) {
-    value = Number.parseInt(valStr.substring(1), 16);
-  }
-  // Label
-  else if (labels[valStr] !== undefined) {
-    value = labels[valStr];
-  }
-  // Decimal
-  else {
-    const parsed = Number.parseInt(valStr, 10);
-    if (Number.isNaN(parsed) && !labels[valStr]) {
-       // If label not found yet (Pass 1), return 0 dummy
-       return { value: 0xFFFF, mode }; // 0xFFFF placeholder
-    }
-    value = parsed;
+type Symbols = Map<string, number>;
+
+/** Value of an expression, or undefined while one of its symbols is unknown. */
+function evaluate(expr: string, symbols: Symbols, pc: number): number | undefined {
+  let s = expr.trim();
+  if (!s) throw new AsmError('Missing value');
+  let part: 'lo' | 'hi' | null = null;
+  if (s[0] === '<' || s[0] === '>') {
+    part = s[0] === '<' ? 'lo' : 'hi';
+    s = s.slice(1).trim();
   }
 
-  // Refine Addressing Mode based on value size
-  if (mode === 'absolute') {
-    if (value <= 0xFF && value >= 0) mode = 'zeropage';
-  } else if (mode === 'absolute_x') {
-    if (value <= 0xFF && value >= 0) mode = 'zeropage_x';
-  } else if (mode === 'absolute_y') {
-    if (value <= 0xFF && value >= 0) mode = 'zeropage_y';
-  }
-
-  return { value, mode };
-};
-
-// Parse .BYTE directive data (supports strings, hex, decimal, binary)
-const parseByteData = (dataStr: string): number[] => {
-  const bytes: number[] = [];
+  let total = 0;
+  let unknown = false;
+  let sign = 1;
+  let expectTerm = true;
   let i = 0;
-
-  while (i < dataStr.length) {
-    // Skip whitespace and commas
-    while (i < dataStr.length && (dataStr[i] === ' ' || dataStr[i] === ',' || dataStr[i] === '\t')) i++;
-    if (i >= dataStr.length) break;
-
-    // String literal
-    if (dataStr[i] === '"') {
-      i++; // Skip opening quote
-      while (i < dataStr.length && dataStr[i] !== '"') {
-        bytes.push(dataStr.codePointAt(i) ?? 0);
-        i++;
-      }
-      i++; // Skip closing quote
-    }
-    // Hex value $XX
-    else if (dataStr[i] === '$') {
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === ' ' || ch === '\t') { i++; continue; }
+    if (!expectTerm) {
+      if (ch !== '+' && ch !== '-') throw new AsmError(`Unexpected "${ch}" in "${expr.trim()}"`);
+      sign = ch === '-' ? -1 : 1;
+      expectTerm = true;
       i++;
-      let hex = '';
-      while (i < dataStr.length && /[0-9A-Fa-f]/.test(dataStr[i])) {
-        hex += dataStr[i];
-        i++;
-      }
-      if (hex) bytes.push(Number.parseInt(hex, 16) & 0xFF);
+      continue;
     }
-    // Binary value %XXXXXXXX
-    else if (dataStr[i] === '%') {
+    if (ch === '-') { sign = -sign; i++; continue; }
+
+    let value: number | undefined;
+    if (ch === '$' || ch === '%') {
+      const digits = ch === '$' ? /[0-9A-Fa-f]/ : /[01]/;
+      let j = i + 1;
+      while (j < s.length && digits.test(s[j])) j++;
+      if (j === i + 1) throw new AsmError(`Bad number in "${expr.trim()}"`);
+      value = Number.parseInt(s.slice(i + 1, j), ch === '$' ? 16 : 2);
+      i = j;
+    } else if (/\d/.test(ch)) {
+      let j = i;
+      while (j < s.length && /\d/.test(s[j])) j++;
+      value = Number.parseInt(s.slice(i, j), 10);
+      i = j;
+    } else if (ch === '"' || ch === "'") {
+      if (s[i + 2] !== ch) throw new AsmError(`A character literal holds one character: ${expr.trim()}`);
+      value = s.codePointAt(i + 1) ?? 0;
+      i += 3;
+    } else if (ch === '*') {
+      value = pc;
       i++;
-      let bin = '';
-      while (i < dataStr.length && /[01]/.test(dataStr[i])) {
-        bin += dataStr[i];
-        i++;
-      }
-      if (bin) bytes.push(Number.parseInt(bin, 2) & 0xFF);
+    } else if (/[A-Za-z_]/.test(ch)) {
+      let j = i;
+      while (j < s.length && /[A-Za-z0-9_]/.test(s[j])) j++;
+      value = symbols.get(s.slice(i, j));
+      if (value === undefined) unknown = true;
+      i = j;
+    } else {
+      throw new AsmError(`Unexpected "${ch}" in "${expr.trim()}"`);
     }
-    // Decimal value
-    else if (/\d/.test(dataStr[i])) {
-      let dec = '';
-      while (i < dataStr.length && /\d/.test(dataStr[i])) {
-        dec += dataStr[i];
-        i++;
-      }
-      if (dec) bytes.push(Number.parseInt(dec, 10) & 0xFF);
-    }
-    else {
-      i++; // Skip unknown character
+    total += sign * (value ?? 0);
+    sign = 1;
+    expectTerm = false;
+  }
+  if (expectTerm) throw new AsmError(`Incomplete expression "${expr.trim()}"`);
+  if (unknown) return undefined;
+  if (part === 'lo') return total & 0xFF;
+  if (part === 'hi') return (total >> 8) & 0xFF;
+  return total;
+}
+
+/** Remove the comment (a ";" outside quotes) and surrounding blanks. */
+function stripComment(line: string): string {
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) { if (c === quote) quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === ';') return line.slice(0, i).trim();
+  }
+  return line.trim();
+}
+
+/** Split a comma-separated list, keeping commas inside quotes. */
+function splitList(s: string): string[] {
+  const items: string[] = [];
+  let quote = '';
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === ',') { items.push(s.slice(start, i).trim()); start = i + 1; }
+  }
+  items.push(s.slice(start).trim());
+  return items.filter((x) => x !== '');
+}
+
+type Statement =
+  | { kind: 'none' }
+  | { kind: 'const'; name: string; expr: string }
+  | { kind: 'directive'; name: string; args: string }
+  | { kind: 'instr'; mnemonic: string; operand: string };
+
+interface ParsedLine { label?: string; stmt: Statement }
+
+function parseLine(raw: string): ParsedLine {
+  let line = stripComment(raw);
+  if (!line) return { stmt: { kind: 'none' } };
+
+  const c = CONST_DEF_RE.exec(line);
+  if (c) return { stmt: { kind: 'const', name: c[1], expr: c[2] } };
+
+  let label: string | undefined;
+  const l = LABEL_DEF_RE.exec(line);
+  if (l) {
+    label = l[1];
+    line = l[2].trim();
+  } else {
+    // A bare label: a first word that is neither an instruction nor a directive.
+    const first = line.split(/\s+/)[0];
+    if (SYMBOL_RE.test(first) && !MNEMONICS.has(first.toUpperCase())) {
+      label = first;
+      line = line.slice(first.length).trim();
     }
   }
+  if (!line) return { label, stmt: { kind: 'none' } };
 
-  return bytes;
+  const word = line.split(/\s+/)[0];
+  const rest = line.slice(word.length).trim();
+  if (word.startsWith('.')) return { label, stmt: { kind: 'directive', name: word.toUpperCase(), args: rest } };
+  const mnemonic = word.toUpperCase();
+  if (!MNEMONICS.has(mnemonic)) throw new AsmError(`Unknown instruction "${word}"`);
+  return { label, stmt: { kind: 'instr', mnemonic, operand: rest } };
+}
+
+type OperandForm =
+  | { form: 'none' }
+  | { form: 'accumulator' }
+  | { form: 'immediate' | 'indirect' | 'indirect_x' | 'indirect_y' | 'plain' | 'x' | 'y'; expr: string };
+
+function parseOperandForm(op: string): OperandForm {
+  const s = op.trim();
+  if (!s) return { form: 'none' };
+  if (/^A$/i.test(s)) return { form: 'accumulator' };
+  if (s.startsWith('#')) return { form: 'immediate', expr: s.slice(1) };
+  let m = /^\((.+),\s*X\s*\)$/i.exec(s);
+  if (m) return { form: 'indirect_x', expr: m[1] };
+  m = /^\((.+)\)\s*,\s*Y$/i.exec(s);
+  if (m) return { form: 'indirect_y', expr: m[1] };
+  m = /^\((.+)\)$/.exec(s);
+  if (m) return { form: 'indirect', expr: m[1] };
+  m = /^(.+?)\s*,\s*X$/i.exec(s);
+  if (m) return { form: 'x', expr: m[1] };
+  m = /^(.+?)\s*,\s*Y$/i.exec(s);
+  if (m) return { form: 'y', expr: m[1] };
+  return { form: 'plain', expr: s };
+}
+
+const ZP_ABS: Record<'plain' | 'x' | 'y', [AddressingMode, AddressingMode]> = {
+  plain: ['zeropage', 'absolute'],
+  x: ['zeropage_x', 'absolute_x'],
+  y: ['zeropage_y', 'absolute_y'],
 };
+
+/**
+ * Size of an instruction. `value` is the operand value if known; for
+ * zero-page/absolute forms the choice made here (pass 1) is kept in pass 2.
+ */
+function instructionSize(mnemonic: string, form: OperandForm, value: number | undefined): number {
+  const ops = OPCODES[mnemonic];
+  if (ops.relative) return 2;
+  switch (form.form) {
+    case 'none':
+    case 'accumulator':
+      return 1;
+    case 'immediate':
+    case 'indirect_x':
+    case 'indirect_y':
+      return 2;
+    case 'indirect':
+      return 3;
+    default: {
+      const [zp, abs] = ZP_ABS[form.form];
+      if (ops[zp] !== undefined && (ops[abs] === undefined || (value !== undefined && value >= 0 && value <= 0xFF))) return 2;
+      return 3;
+    }
+  }
+}
+
+function encodeInstruction(mnemonic: string, form: OperandForm, value: number, pc: number, size: number): number[] {
+  const ops = OPCODES[mnemonic];
+  const need = (mode: AddressingMode) => {
+    const op = ops[mode];
+    if (op === undefined) throw new AsmError(`${mnemonic} has no ${mode.replace('_', ' ')} mode`);
+    return op;
+  };
+  const byte = (v: number) => {
+    if (v < -128 || v > 0xFF) throw new AsmError(`Value $${(v >>> 0).toString(16).toUpperCase()} does not fit in a byte`);
+    return v & 0xFF;
+  };
+
+  if (ops.relative) {
+    if (form.form !== 'plain') throw new AsmError(`${mnemonic} takes a label`);
+    const offset = value - (pc + 2);
+    if (offset < -128 || offset > 127) throw new AsmError(`Branch out of range (${offset} bytes); use JMP for far jumps`);
+    return [ops.relative, offset & 0xFF];
+  }
+  switch (form.form) {
+    case 'none':
+      if (ops.implied !== undefined) return [ops.implied];
+      if (ops.accumulator !== undefined) return [ops.accumulator];
+      throw new AsmError(`${mnemonic} needs an operand`);
+    case 'accumulator':
+      return [need('accumulator')];
+    case 'immediate':
+      return [need('immediate'), byte(value)];
+    case 'indirect_x':
+      return [need('indirect_x'), byte(value)];
+    case 'indirect_y':
+      return [need('indirect_y'), byte(value)];
+    case 'indirect':
+      return [need('indirect'), value & 0xFF, (value >> 8) & 0xFF];
+    default: {
+      const [zp, abs] = ZP_ABS[form.form];
+      if (size === 2) return [need(zp), byte(value)];
+      if (value < 0 || value > 0xFFFF) throw new AsmError(`Address $${(value >>> 0).toString(16).toUpperCase()} is out of range`);
+      return [need(abs), value & 0xFF, (value >> 8) & 0xFF];
+    }
+  }
+}
+
+/** Bytes of a .BYTE / .WORD / .ASCII(Z) directive (values may be unknown in pass 1). */
+function dataBytes(name: string, args: string, symbols: Symbols, pc: number, final: boolean): number[] {
+  const items = splitList(args);
+  const value = (expr: string) => {
+    const v = evaluate(expr, symbols, pc);
+    if (v === undefined) {
+      if (final) throw new AsmError(`Unknown symbol in "${expr}"`);
+      return 0;
+    }
+    return v;
+  };
+  const string = (item: string) => {
+    const q = item[0];
+    if ((q !== '"' && q !== "'") || item.at(-1) !== q || item.length < 2) return undefined;
+    return Array.from(item.slice(1, -1), (ch) => ch.codePointAt(0)! & 0xFF);
+  };
+
+  const out: number[] = [];
+  switch (name) {
+    case '.BYTE':
+    case '.DB':
+      for (const item of items) {
+        const str = string(item);
+        if (str && str.length !== 1) out.push(...str);
+        else {
+          const v = str ? str[0] : value(item);
+          if (final && (v < -128 || v > 0xFF)) throw new AsmError(`.BYTE value ${item} does not fit in a byte`);
+          out.push(v & 0xFF);
+        }
+      }
+      return out;
+    case '.WORD':
+    case '.DW':
+      for (const item of items) {
+        const v = value(item);
+        out.push(v & 0xFF, (v >> 8) & 0xFF);
+      }
+      return out;
+    case '.ASCII':
+    case '.TEXT':
+    case '.ASCIIZ': {
+      for (const item of items) {
+        const str = string(item);
+        if (!str) throw new AsmError(`${name} expects a quoted string`);
+        out.push(...str);
+      }
+      if (name === '.ASCIIZ') out.push(0);
+      return out;
+    }
+    default:
+      throw new AsmError(`Unknown directive ${name}`);
+  }
+}
 
 export const assemble = (source: string): AssembledOutput => {
   if (isMacro10Source(source)) return assembleMacro10Rom(source);
-  const binary = new Uint8Array(32768).fill(0xEA); // Fill with NOP
+
+  const binary = new Uint8Array(0x8000).fill(0xEA); // unprogrammed ROM reads as NOP
+  const written = new Uint8Array(0x8000);
   const mapping: Record<number, string> = {};
   const lineMapping: Record<number, number> = {};
-  const labels: Record<string, number> = {};
+  const symbols: Symbols = new Map();
   const lines = source.split('\n');
+  const parsed: (ParsedLine | null)[] = [];
+  const sizes: number[] = [];
+  const errors: string[] = [];
 
-  // Helper to get raw line content without comments
-  const cleanLine = (line: string) => {
-    let inQuote = false;
-    let quoteChar = '';
-    let commentIdx = -1;
-
-    for(let i=0; i<line.length; i++) {
-        const char = line[i];
-        if (!inQuote && (char === '"' || char === "'")) {
-            inQuote = true;
-            quoteChar = char;
-        } else if (inQuote && char === quoteChar) {
-            inQuote = false;
-        } else if (!inQuote && char === ';') {
-            commentIdx = i;
-            break;
-        }
-    }
-
-    return (commentIdx >= 0 ? line.substring(0, commentIdx) : line).trim();
+  const fail = (i: number, e: unknown) => {
+    if (!(e instanceof AsmError)) throw e;
+    errors.push(`line ${i + 1}: ${e.message}`);
+  };
+  const defineLabel = (i: number, name: string, value: number) => {
+    if (symbols.has(name) && symbols.get(name) !== value) throw new AsmError(`"${name}" is defined twice`);
+    symbols.set(name, value);
+    void i;
   };
 
-  try {
-    // PASS 1: Calculate Labels
-    let pc = 0x8000;
-    for (const rawLine of lines) {
-      let line = cleanLine(rawLine);
-      if (!line) continue;
-
-      // .ORG Directive
-      if (line.toUpperCase().startsWith('.ORG')) {
-        const parts = line.split(/\s+/);
-        const val = parts[1].replace('$', '0x');
-        pc = Number.parseInt(val, 16);
+  // PASS 1: symbols and sizes.
+  let pc = ROM_BASE;
+  for (let i = 0; i < lines.length; i++) {
+    try {
+      const p = parseLine(lines[i]);
+      parsed[i] = p;
+      const { stmt } = p;
+      if (stmt.kind === 'const') {
+        const v = evaluate(stmt.expr, symbols, pc);
+        if (v === undefined) throw new AsmError(`"${stmt.name}" uses a symbol that is not defined above it`);
+        symbols.set(stmt.name, v);
         continue;
       }
-
-      // Constant definition: LABEL = $XXXX or LABEL = value
-      if (line.includes('=')) {
-        const eqIdx = line.indexOf('=');
-        const constName = line.substring(0, eqIdx).trim();
-        const constVal = line.substring(eqIdx + 1).trim();
-        let value = 0;
-        if (constVal.startsWith('$')) {
-          value = Number.parseInt(constVal.substring(1), 16);
-        } else if (constVal.startsWith('%')) {
-          value = Number.parseInt(constVal.substring(1), 2);
+      if (p.label) defineLabel(i, p.label, pc);
+      if (stmt.kind === 'directive') {
+        if (stmt.name === '.ORG') {
+          const v = evaluate(stmt.args, symbols, pc);
+          if (v === undefined || v < 0 || v > 0xFFFF) throw new AsmError('.ORG needs a known address');
+          pc = v;
+          if (p.label) symbols.set(p.label, pc);
+        } else if (stmt.name === '.RES' || stmt.name === '.DS') {
+          const v = evaluate(stmt.args, symbols, pc);
+          if (v === undefined || v < 0) throw new AsmError(`${stmt.name} needs a known size`);
+          pc += v;
         } else {
-          value = Number.parseInt(constVal, 10);
+          pc += dataBytes(stmt.name, stmt.args, symbols, pc, false).length;
         }
-        labels[constName] = value;
-        continue;
+      } else if (stmt.kind === 'instr') {
+        const form = parseOperandForm(stmt.operand);
+        const value = 'expr' in form ? evaluate(form.expr, symbols, pc) : undefined;
+        sizes[i] = instructionSize(stmt.mnemonic, form, value);
+        pc += sizes[i];
       }
-
-      // Check for Label first
-      const parts = line.split(/\s+/);
-      let potentialLabel = parts[0];
-
-      if (potentialLabel.endsWith(':')) {
-        const labelName = potentialLabel.slice(0, -1);
-        labels[labelName] = pc;
-        const rest = line.substring(potentialLabel.length).trim();
-        if(!rest) continue;
-        line = rest;
-      } else if (!MNEMONICS.has(potentialLabel.toUpperCase()) && !potentialLabel.startsWith('.')) {
-         labels[potentialLabel] = pc;
-         const rest = line.substring(potentialLabel.length).trim();
-         if(!rest) continue;
-         line = rest;
-      }
-
-      // .BYTE Directive (Pass 1 - calculate size)
-      if (line.toUpperCase().startsWith('.BYTE')) {
-        const dataStr = line.substring(5).trim();
-        pc += parseByteData(dataStr).length;
-        continue;
-      }
-
-      // Instruction?
-      const mnemonic = line.split(/\s+/)[0].toUpperCase();
-      if (MNEMONICS.has(mnemonic)) {
-        const operandStr = line.substring(mnemonic.length).trim();
-        let length = 1;
-        if (operandStr) {
-           const ops = OPCODES[mnemonic];
-           if (ops['relative']) {
-             length = 2; // Branch instructions
-           } else if (operandStr.startsWith('#')) {
-             length = 2; // Immediate mode
-           } else if (operandStr.startsWith('(')) {
-             // Indirect modes - check for indirect_x or indirect_y (zp) vs indirect (abs)
-             if (operandStr.toUpperCase().includes(',X)') || operandStr.toUpperCase().includes('),Y')) {
-               length = 2; // Indirect X/Y use zero page
-             } else {
-               length = 3; // JMP indirect uses absolute
-             }
-           } else {
-             // Check for zero page or absolute
-             length = 3; // Default to absolute (3 bytes)
-             // Zero page if $XX (2 hex digits max)
-             if (operandStr.startsWith('$') && operandStr.replace(/,.*/, '').length <= 3) {
-               length = 2;
-             }
-           }
-        }
-        pc += length;
-      }
+    } catch (e) {
+      parsed[i] = null;
+      fail(i, e);
     }
+  }
 
-    // PASS 2: Generate Code
-    pc = 0x8000;
-    for (let i = 0; i < lines.length; i++) {
-      let line = cleanLine(lines[i]);
-      if (!line) continue;
-
-      const originalLine = line;
-
-      // Handle .ORG
-      if (line.toUpperCase().startsWith('.ORG')) {
-        const parts = line.split(/\s+/);
-        const val = parts[1].replace('$', '0x');
-        pc = Number.parseInt(val, 16);
+  // PASS 2: code.
+  pc = ROM_BASE;
+  const emit = (i: number, bytes: number[]) => {
+    for (const b of bytes) {
+      if (pc < ROM_BASE || pc > 0xFFFF) {
+        throw new AsmError(`$${pc.toString(16).toUpperCase().padStart(4, '0')} is outside the ROM ($8000-$FFFF); use .RES for RAM variables`);
+      }
+      binary[pc - ROM_BASE] = b;
+      written[pc - ROM_BASE] = 1;
+      pc++;
+    }
+    void i;
+  };
+  for (let i = 0; i < lines.length && errors.length < 20; i++) {
+    const p = parsed[i];
+    if (!p) continue;
+    try {
+      const { stmt } = p;
+      if (stmt.kind === 'const' || stmt.kind === 'none') continue;
+      if (stmt.kind === 'directive') {
+        if (stmt.name === '.ORG') pc = evaluate(stmt.args, symbols, pc)!;
+        else if (stmt.name === '.RES' || stmt.name === '.DS') pc += evaluate(stmt.args, symbols, pc)!;
+        else emit(i, dataBytes(stmt.name, stmt.args, symbols, pc, true));
         continue;
       }
-
-      // Skip constant definitions (already processed in Pass 1)
-      if (line.includes('=')) {
-        continue;
-      }
-
-      // Strip label if present first
-      const parts = line.split(/\s+/);
-      let mnemonic = parts[0].toUpperCase();
-
-      if (line.includes(':')) {
-         const labelEnd = line.indexOf(':');
-         line = line.substring(labelEnd + 1).trim();
-         if (!line) continue;
-         mnemonic = line.split(/\s+/)[0].toUpperCase();
-      } else if (!MNEMONICS.has(mnemonic) && !mnemonic.startsWith('.') && labels[parts[0]]) {
-         line = line.substring(parts[0].length).trim();
-         if (!line) continue;
-         mnemonic = line.split(/\s+/)[0].toUpperCase();
-      }
-
-      // Handle .BYTE directive (Pass 2 - generate bytes)
-      if (mnemonic === '.BYTE' || line.toUpperCase().startsWith('.BYTE')) {
-        const dataStr = line.toUpperCase().startsWith('.BYTE')
-          ? line.substring(5).trim()
-          : line.substring(mnemonic.length).trim();
-        const dataBytes = parseByteData(dataStr);
-        for (const b of dataBytes) {
-          binary[pc - 0x8000] = b;
-          pc++;
+      const form = parseOperandForm(stmt.operand);
+      let value = 0;
+      if ('expr' in form) {
+        const v = evaluate(form.expr, symbols, pc);
+        if (v === undefined) {
+          const name = /[A-Za-z_][A-Za-z0-9_]*/.exec(form.expr.replace(/(["']).\1/g, ''))?.[0];
+          throw new AsmError(`Unknown symbol "${name ?? form.expr}"`);
         }
-        continue;
+        value = v;
       }
-
-      if (!MNEMONICS.has(mnemonic)) continue;
-
-      const operandStr = line.substring(mnemonic.length).trim();
-      let opcode = 0;
-      let operandBytes: number[] = [];
-
-      const ops = OPCODES[mnemonic];
-
-      if (operandStr) {
-        const parsed = parseOperand(operandStr, labels);
-        if (!parsed) throw new Error(`Invalid operand: ${operandStr}`);
-
-        let { value, mode } = parsed;
-
-        if (ops['relative']) {
-          mode = 'relative';
-          const nextPc = pc + 2;
-          let offset = value - nextPc;
-          if (offset < -128 || offset > 127) throw new Error(`Branch out of range: ${offset}`);
-          value = offset & 0xFF;
-        }
-
-        if (mode === 'zeropage' && !ops['zeropage']) mode = 'absolute';
-        if (mode === 'zeropage_x' && !ops['zeropage_x']) mode = 'absolute_x';
-
-        if (ops[mode]) {
-          opcode = ops[mode];
-        } else if (mode === 'zeropage' && ops['absolute']) {
-           opcode = ops['absolute'];
-           mode = 'absolute';
-        } else {
-           if (mode === 'zeropage') mode = 'absolute';
-           if (mode === 'zeropage_x') mode = 'absolute_x';
-           if (mode === 'zeropage_y') mode = 'absolute_y';
-           if (ops[mode]) opcode = ops[mode];
-           else throw new Error(`Mode ${mode} not supported for ${mnemonic}`);
-        }
-
-        if (mode === 'immediate' || mode === 'relative' || mode.startsWith('zeropage') || mode.startsWith('indirect_x') || mode.startsWith('indirect_y')) {
-          operandBytes = [value & 0xFF];
-        } else {
-          operandBytes = [value & 0xFF, (value >> 8) & 0xFF];
-        }
-      } else if (ops['implied']) {
-        opcode = ops['implied'];
-      } else if (ops['accumulator']) {
-        opcode = ops['accumulator'];
-      } else {
-        throw new Error(`Missing operand for ${mnemonic}`);
-      }
-
-      // Record Line Mapping
+      const bytes = encodeInstruction(stmt.mnemonic, form, value, pc, sizes[i]);
       lineMapping[pc] = i;
-
-      if (pc >= 0x8000) {
-        binary[pc - 0x8000] = opcode;
-        operandBytes.forEach((b, idx) => binary[pc - 0x8000 + 1 + idx] = b);
-      }
-      mapping[pc] = originalLine;
-      pc += (1 + operandBytes.length);
+      mapping[pc] = stripComment(lines[i]);
+      emit(i, bytes);
+    } catch (e) {
+      fail(i, e);
     }
+  }
 
-    // Set Reset Vector
+  if (errors.length > 0) {
+    const shown = errors.slice(0, 5).join('\n');
+    const more = errors.length > 5 ? `\n(+${errors.length - 5} more)` : '';
+    return { binary: new Uint8Array(0), mapping: {}, lineMapping: {}, error: `${shown}${more}` };
+  }
+
+  // Reset vector: the program's own, or the start of the ROM.
+  if (!written[0x7FFC] && !written[0x7FFD]) {
     binary[0x7FFC] = 0x00;
     binary[0x7FFD] = 0x80;
-
-    return { binary, mapping, lineMapping };
-
-  } catch (e: any) {
-    return { binary: new Uint8Array(0), mapping: {}, lineMapping: {}, error: e.message };
   }
+
+  return { binary, mapping, lineMapping };
 };

@@ -35,7 +35,10 @@ export class VIA6522 {
 
   public read(reg: number): number {
     switch (reg) {
-      case 0x00: return this.portB;
+      // Port B pins set as outputs read back the output register; pins set
+      // as inputs read the LCD data bus (busy flag + address counter while
+      // the LCD is in read mode, as Ben Eater's lcd_wait polls it).
+      case 0x00: return (this.portB & this.ddrB) | (this.lcdBus() & ~this.ddrB & 0xFF);
       case 0x01: return this.portA;
       case 0x02: return this.ddrB;
       case 0x03: return this.ddrA;
@@ -65,10 +68,27 @@ export class VIA6522 {
   private checkLcdControl(oldA: number, newA: number) {
     const oldE = (oldA & 0x01) === 0x01;
     const newE = (newA & 0x01) === 0x01;
-    // Falling edge of E triggers command
-    if (oldE && !newE) {
+    const read = (newA & 0x02) !== 0; // RW = 1: the 6502 reads from the LCD
+    // Falling edge of E latches a write (a read latches nothing)
+    if (oldE && !newE && !read) {
       this.executeLcdCommand();
     }
+  }
+
+  /**
+   * What the HD44780 drives onto its data bus: with RW=1 and E=1, RS=0 reads
+   * the busy flag (bit 7, always 0: commands finish instantly here) and the
+   * address counter; RS=1 reads the character at the cursor. Otherwise the
+   * bus floats and reads as 0.
+   */
+  private lcdBus(): number {
+    const e = (this.portA & 0x01) !== 0;
+    const rw = (this.portA & 0x02) !== 0;
+    const rs = (this.portA & 0x04) !== 0;
+    if (!e || !rw) return 0;
+    const { x, y } = this.lcd.cursor;
+    if (!rs) return (y * 0x40 + x) & 0x7F;
+    return this.lcd.lines[y].charCodeAt(x) || 0x20;
   }
 
   private executeLcdCommand() {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { Monitor, Settings, Trash2, Type, Terminal, Cpu, Keyboard } from 'lucide-react';
+import { Monitor, Settings, Trash2, Type, Terminal, Cpu, Keyboard } from '../ui/Icons';
 import { Chip } from '../Chip';
 import { Led } from '../ui/Led';
 import { Computer } from '../../services/computer';

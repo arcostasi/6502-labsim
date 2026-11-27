@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <!-- 6502 Laboratory mark: a 6502 in its DIP package with a clock signal across the die. -->
+  <defs>
+    <linearGradient id="g" x1="3" y1="4" x2="21" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#67e8f9" />
+      <stop offset="0.5" stop-color="#a5b4fc" />
+      <stop offset="1" stop-color="#f0abfc" />
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="5" fill="#0b0d10" />
+  <g transform="translate(1.8 1.8) scale(0.85)" fill="none" stroke="url(#g)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 7h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1.25a1.75 1.75 0 0 0 0-3.5V9a2 2 0 0 1 2-2z" fill="url(#g)" fill-opacity="0.2" />
+    <path d="M6 3.5V7M10 3.5V7M14 3.5V7M18 3.5V7M6 17v3.5M10 17v3.5M14 17v3.5M18 17v3.5" />
+    <path d="M6.5 14H9v-4h3v4h3v-4h2.5" />
+  </g>
+</svg>

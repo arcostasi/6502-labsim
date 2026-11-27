@@ -44,7 +44,10 @@ export interface UseComputerReturn {
 export function useComputer(): UseComputerReturn {
   const compRef = useRef<Computer>(new Computer());
   const [state, setState] = useState<ComputerState | null>(null);
-  const [clockSpeed, setClockSpeed] = useState<ClockSpeed>(ClockSpeed.MEDIUM);
+  // Start at the clock the default example is written for.
+  const [clockSpeed, setClockSpeed] = useState<ClockSpeed>(
+    () => ALL_EXAMPLES.find(e => e.id === DEFAULT_EXAMPLE_ID)?.clockSpeed ?? ClockSpeed.MEDIUM,
+  );
   const [sourceCode, setSourceCode] = useState(ALL_EXAMPLES.find(e => e.id === DEFAULT_EXAMPLE_ID)?.code || '');
   const [lastAssembledCode, setLastAssembledCode] = useState("");
   const [lineMapping, setLineMapping] = useState<Record<number, number>>({});

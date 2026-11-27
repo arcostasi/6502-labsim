@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
-import { Play, Square, CheckCircle2, XCircle, Clock, Loader2, RotateCcw, ChevronDown, ChevronRight, Cpu } from 'lucide-react';
+import { Play, Square, Loader2, RotateCcw, ChevronDown, ChevronRight, Cpu, X } from './ui/Icons';
+import { RetroCheckbox, StatusLed, LedCounter, SegmentBar, RetroButton, NeonRule, toneColor, SHELL_GLOW, type RetroTone } from './ui/Retro';
 import { Computer } from '../services/computer';
 
 // Test file definitions
@@ -385,218 +386,217 @@ export const TestRunner: React.FC<TestRunnerProps> = ({ onClose }) => {
     ? ((stats.passed + stats.failed + stats.timeout) / stats.total) * 100
     : 0;
 
-  const getStatusIcon = (status: TestStatus) => {
-    switch (status) {
-      case 'success': return <CheckCircle2 className="text-green-500" size={16} />;
-      case 'failed': return <XCircle className="text-red-500" size={16} />;
-      case 'timeout': return <Clock className="text-yellow-500" size={16} />;
-      case 'running': return <Loader2 className="text-blue-400 animate-spin" size={16} />;
-      default: return <div className="w-4 h-4 rounded-full border border-neutral-600" />;
-    }
+  // Status -> LED tone and label.
+  const STATUS_STYLE: Record<TestStatus, { tone: RetroTone; label: string }> = {
+    pending: { tone: 'neutral', label: 'READY' },
+    running: { tone: 'blue', label: 'RUNNING' },
+    success: { tone: 'green', label: 'PASS' },
+    failed: { tone: 'red', label: 'FAIL' },
+    timeout: { tone: 'amber', label: 'TIMEOUT' },
   };
 
-  const getStatusBg = (status: TestStatus) => {
-    switch (status) {
-      case 'success': return 'bg-green-500/10 border-green-500/30';
-      case 'failed': return 'bg-red-500/10 border-red-500/30';
-      case 'timeout': return 'bg-yellow-500/10 border-yellow-500/30';
-      case 'running': return 'bg-blue-500/10 border-blue-500/30';
-      default: return 'bg-neutral-800/50 border-neutral-700';
-    }
-  };
+  const done = stats.passed + stats.failed + stats.timeout;
+  const hex4 = (n: number) => n.toString(16).toUpperCase().padStart(4, '0');
 
   return (
-    <div className="h-full flex flex-col bg-chip-black text-gray-200 select-none">
+    <div
+      className="relative flex h-full select-none flex-col overflow-hidden bg-[#0b0d10] font-mono text-neutral-200"
+      style={{ backgroundImage: SHELL_GLOW }}
+    >
+      <NeonRule />
+
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 bg-[#252526] border-b border-neutral-800">
-        <div className="flex items-center gap-3">
-          <Cpu className="text-cyan-400" size={20} />
-          <h2 className="text-lg font-bold text-white">6502 Test Runner</h2>
+      <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-cyan-300/30 bg-linear-to-b from-cyan-400/20 to-cyan-400/5 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.18),inset_0_1px_0_rgba(255,255,255,0.12)]">
+            <Cpu size={24} />
+          </div>
+          <div className="flex flex-col gap-1 leading-none">
+            <h2 className="bg-linear-to-r from-cyan-200 via-indigo-200 to-fuchsia-300 bg-clip-text text-[19px] font-bold tracking-[0.08em] text-transparent">
+              6502 TEST RUNNER
+            </h2>
+            <span className="text-[10px] font-medium uppercase tracking-[0.24em] text-neutral-500">Diagnostic ROM suites · cycle-exact core</span>
+          </div>
         </div>
         <button
+          type="button"
           onClick={onClose}
-          className="text-neutral-400 hover:text-white transition-colors text-xl px-2"
+          aria-label="Close test runner"
+          title="Close"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-neutral-400 transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
         >
-          ×
+          <X size={16} />
         </button>
       </div>
 
-      {/* Stats Bar */}
-      <div className="px-4 py-3 bg-[#1e1e1e] border-b border-neutral-800">
-        <div className="flex items-center gap-6 mb-3">
-          <div className="flex items-center gap-2">
-            <span className="text-neutral-400 text-sm">Total:</span>
-            <span className="text-white font-mono font-bold">{stats.total}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="text-green-500" size={14} />
-            <span className="text-green-400 font-mono">{stats.passed}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <XCircle className="text-red-500" size={14} />
-            <span className="text-red-400 font-mono">{stats.failed}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Clock className="text-yellow-500" size={14} />
-            <span className="text-yellow-400 font-mono">{stats.timeout}</span>
+      {/* Readouts */}
+      <div className="flex flex-col gap-3 border-b border-white/[0.06] px-6 py-4">
+        <div className="flex flex-wrap items-stretch gap-3">
+          <LedCounter value={stats.total} tone="cyan" label="Total" />
+          <LedCounter value={stats.passed} tone="green" label="Pass" />
+          <LedCounter value={stats.failed} tone="red" label="Fail" />
+          <LedCounter value={stats.timeout} tone="amber" label="Timeout" />
+          <div className="ml-auto flex flex-col items-end justify-center gap-1.5 leading-none">
+            <span className="bg-linear-to-r from-cyan-200 to-fuchsia-300 bg-clip-text text-[30px] font-bold tabular-nums tracking-[0.02em] text-transparent">
+              {Math.round(progressPercent)}%
+            </span>
+            <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-neutral-500">
+              {done} / {stats.total} done
+            </span>
           </div>
         </div>
-
-        {/* Progress Bar */}
-        <div className="h-2 bg-neutral-800 rounded-full overflow-hidden">
-          <div
-            className="h-full transition-all duration-300 ease-out"
-            style={{
-              width: `${progressPercent}%`,
-              background: stats.failed > 0
-                ? 'linear-gradient(90deg, #22c55e, #ef4444)'
-                : 'linear-gradient(90deg, #22c55e, #3b82f6)'
-            }}
-          />
-        </div>
+        <SegmentBar value={progressPercent / 100} tone={stats.failed > 0 ? 'red' : stats.timeout > 0 ? 'amber' : 'green'} />
       </div>
 
       {/* Controls */}
-      <div className="px-4 py-2 bg-[#1e1e1e] border-b border-neutral-800 flex items-center gap-2">
+      <div className="flex items-center gap-3 border-b border-white/[0.06] bg-black/20 px-6 py-3">
         {isRunning ? (
-          <button
-            onClick={stopTests}
-            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-sm transition-colors"
-          >
-            <Square size={16} />
+          <RetroButton tone="red" onClick={stopTests}>
+            <Square size={14} />
             Stop
-          </button>
+          </RetroButton>
         ) : (
-          <button
-            onClick={runAllTests}
-            disabled={selectedTests.size === 0}
-            className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-500 disabled:bg-neutral-700 disabled:text-neutral-500 text-white rounded font-bold text-sm transition-colors"
-          >
-            <Play size={16} />
-            Run Selected Tests
-          </button>
+          <RetroButton tone="green" onClick={runAllTests} disabled={selectedTests.size === 0}>
+            <Play size={14} />
+            Run selected
+          </RetroButton>
         )}
-        <button
-          onClick={resetResults}
-          disabled={isRunning}
-          className="flex items-center gap-2 px-3 py-2 bg-neutral-700 hover:bg-neutral-600 disabled:opacity-50 text-white rounded text-sm transition-colors"
-        >
+        <RetroButton onClick={resetResults} disabled={isRunning}>
           <RotateCcw size={14} />
           Reset
-        </button>
+        </RetroButton>
 
         {currentTest && (
-          <div className="ml-4 flex items-center gap-2 text-sm text-neutral-400">
-            <Loader2 className="animate-spin text-blue-400" size={14} />
-            Running: <span className="text-cyan-400 font-mono">{currentTest}</span>
+          <div className="ml-auto flex min-w-0 items-center gap-2 rounded-full border border-blue-400/30 bg-blue-400/10 py-1 pl-2 pr-3 text-[12px] font-medium text-blue-200">
+            <Loader2 className="animate-spin text-blue-300" size={14} />
+            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-300/80">Running</span>
+            <span className="truncate text-neutral-100">{currentTest}</span>
           </div>
         )}
       </div>
 
-      {/* Test List */}
-      <div className="flex-1 overflow-auto p-4">
-        {Object.entries(groupedTests).map(([category, tests]) => (
-          <div key={category} className="mb-4">
-            {/* Category Header */}
-            <div className="flex items-center gap-2 py-2 px-3 bg-[#252526] rounded-t hover:bg-[#2a2a2a] transition-colors">
-              <button
-                type="button"
-                className="flex items-center gap-2 text-left"
-                onClick={() => toggleCategory(category)}
-              >
-                {expandedCategories[category] ? (
-                  <ChevronDown size={16} className="text-neutral-400" />
-                ) : (
-                  <ChevronRight size={16} className="text-neutral-400" />
-                )}
-                <span className="font-bold text-white">{category}</span>
-                <span className="text-neutral-500 text-sm">({tests.length} tests)</span>
-              </button>
+      {/* Test list */}
+      <div className="relative flex-1 overflow-auto px-6 py-5">
+        {Object.entries(groupedTests).map(([category, tests]) => {
+          const selectedHere = tests.filter(t => selectedTests.has(t.name)).length;
+          const passedHere = tests.filter(t => results[t.name]?.status === 'success').length;
+          const failedHere = tests.filter(t => results[t.name]?.status === 'failed' || results[t.name]?.status === 'timeout').length;
+          const open = !!expandedCategories[category];
+          return (
+            <section
+              key={category}
+              className="mb-4 overflow-hidden rounded-xl border border-white/[0.07] bg-white/[0.025] shadow-[0_10px_30px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.04)]"
+            >
+              {/* Category header */}
+              <div className={`flex items-center gap-3 px-4 py-2.5 ${open ? 'border-b border-white/[0.06] bg-white/[0.02]' : ''}`}>
+                <button
+                  type="button"
+                  className="flex items-center gap-2.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+                  onClick={() => toggleCategory(category)}
+                  aria-expanded={open}
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-cyan-400/10 text-cyan-300">
+                    {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </span>
+                  <span className="text-[12px] font-bold uppercase tracking-[0.16em] text-neutral-100">{category}</span>
+                  <span className="rounded-full border border-white/10 bg-black/40 px-2 py-px text-[10px] font-semibold tabular-nums text-neutral-400">
+                    {selectedHere}/{tests.length}
+                  </span>
+                  {passedHere > 0 && (
+                    <span className="rounded-full px-2 py-px text-[10px] font-semibold tabular-nums" style={{ color: toneColor('green'), background: toneColor('green', 0.1) }}>
+                      {passedHere} pass
+                    </span>
+                  )}
+                  {failedHere > 0 && (
+                    <span className="rounded-full px-2 py-px text-[10px] font-semibold tabular-nums" style={{ color: toneColor('red'), background: toneColor('red', 0.1) }}>
+                      {failedHere} fail
+                    </span>
+                  )}
+                </button>
 
-              <div className="ml-auto flex items-center gap-2">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    selectAllInCategory(category, true);
-                  }}
-                  className="text-xs text-cyan-400 hover:text-cyan-300"
-                >
-                  All
-                </button>
-                <span className="text-neutral-600">|</span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    selectAllInCategory(category, false);
-                  }}
-                  className="text-xs text-neutral-400 hover:text-neutral-300"
-                >
-                  None
-                </button>
+                <div className="ml-auto inline-flex overflow-hidden rounded-md border border-white/10 text-[10px] font-semibold tracking-[0.14em]">
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); selectAllInCategory(category, true); }}
+                    disabled={isRunning}
+                    className="bg-cyan-400/10 px-2.5 py-1 text-cyan-300 transition-colors hover:bg-cyan-400/20 disabled:opacity-40"
+                  >
+                    ALL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); selectAllInCategory(category, false); }}
+                    disabled={isRunning}
+                    className="border-l border-white/10 bg-white/[0.03] px-2.5 py-1 text-neutral-400 transition-colors hover:bg-white/10 disabled:opacity-40"
+                  >
+                    NONE
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {/* Tests in Category */}
-            {expandedCategories[category] && (
-              <div className="border border-neutral-800 border-t-0 rounded-b overflow-hidden">
-                {tests.map((test) => {
-                  const result = results[test.name];
-                  const status = result?.status || 'pending';
-                  const isSelected = selectedTests.has(test.name);
+              {/* Tests in category */}
+              {open && (
+                <div>
+                  {tests.map((test) => {
+                    const result = results[test.name];
+                    const status = result?.status || 'pending';
+                    const s = STATUS_STYLE[status];
+                    const lit = status !== 'pending';
 
-                  return (
-                    <div
-                      key={test.name}
-                      className={`flex items-center gap-3 px-3 py-2 border-b border-neutral-800 last:border-b-0 ${getStatusBg(status)} transition-colors`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => toggleTestSelection(test.name)}
-                        disabled={isRunning}
-                        className="w-4 h-4 rounded border-neutral-600 bg-neutral-800 text-green-500 focus:ring-green-500 focus:ring-offset-0 cursor-pointer disabled:cursor-not-allowed accent-green-500"
-                      />
+                    return (
+                      <div
+                        key={test.name}
+                        className="flex items-center gap-3 border-b border-white/[0.045] px-4 py-2 transition-colors last:border-b-0 hover:bg-white/[0.03]"
+                        style={lit ? { background: toneColor(s.tone, 0.05), boxShadow: `inset 2px 0 0 ${toneColor(s.tone, 0.9)}` } : undefined}
+                      >
+                        <RetroCheckbox
+                          checked={selectedTests.has(test.name)}
+                          onChange={() => toggleTestSelection(test.name)}
+                          disabled={isRunning}
+                          label={`Run ${test.name}`}
+                        />
 
-                      {getStatusIcon(status)}
+                        <StatusLed tone={s.tone} on={lit} blink={status === 'running'} title={s.label} />
 
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm text-white truncate">{test.name}</span>
-                          <span className="text-neutral-500 text-xs truncate hidden sm:inline">{test.description}</span>
+                        <div className="flex min-w-0 flex-1 items-baseline gap-3">
+                          <span className="truncate text-[13px] font-medium text-neutral-100">{test.name}</span>
+                          <span className="hidden truncate text-[12px] text-neutral-500 sm:inline">{test.description}</span>
                         </div>
+
+                        {result && (
+                          <div className="flex items-center gap-4 text-[11px] font-medium tabular-nums">
+                            {result.cycles > 0 && (
+                              <span className="text-neutral-400">{result.cycles.toLocaleString()} <span className="text-neutral-600">cyc</span></span>
+                            )}
+                            {result.duration > 0 && (
+                              <span className="text-neutral-400">{(result.duration / 1000).toFixed(2)}<span className="text-neutral-600">s</span></span>
+                            )}
+                            {result.finalPC !== undefined && (
+                              <span style={{ color: toneColor(status === 'success' ? 'green' : 'red', 0.85) }}>
+                                PC ${hex4(result.finalPC)}
+                              </span>
+                            )}
+                            {result.error && status !== 'success' && (
+                              <span className="max-w-50 truncate text-red-300/90" title={result.error}>
+                                {result.error}
+                              </span>
+                            )}
+                            <span
+                              className="min-w-[72px] rounded-full border px-2 py-0.5 text-center text-[10px] font-semibold tracking-[0.14em]"
+                              style={{ color: toneColor(s.tone), borderColor: toneColor(s.tone, 0.4), background: toneColor(s.tone, 0.1) }}
+                            >
+                              {s.label}
+                            </span>
+                          </div>
+                        )}
                       </div>
-
-                      {result && (
-                        <div className="flex items-center gap-4 text-xs font-mono">
-                          {result.cycles > 0 && (
-                            <span className="text-neutral-400">
-                              {result.cycles.toLocaleString()} cycles
-                            </span>
-                          )}
-                          {result.duration > 0 && (
-                            <span className="text-neutral-500">
-                              {(result.duration / 1000).toFixed(2)}s
-                            </span>
-                          )}
-                          {result.finalPC !== undefined && (
-                            <span className={status === 'success' ? 'text-green-400' : 'text-red-400'}>
-                              PC: ${result.finalPC.toString(16).toUpperCase().padStart(4, '0')}
-                            </span>
-                          )}
-                          {result.error && status !== 'success' && (
-                            <span className="text-red-400 truncate max-w-50" title={result.error}>
-                              {result.error}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        ))}
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );

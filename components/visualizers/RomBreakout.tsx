@@ -2,7 +2,7 @@
 import React, { useRef } from 'react';
 import { Chip } from '../Chip';
 import { Led } from '../ui/Led';
-import { Upload, Trash2, HardDrive } from 'lucide-react';
+import { Upload, Trash2, HardDrive } from '../ui/Icons';
 
 interface RomBreakoutProps {
   addressBus: number;

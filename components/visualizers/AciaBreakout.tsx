@@ -4,7 +4,7 @@ import { Chip } from '../Chip';
 import { Led } from '../ui/Led';
 import { AciaState } from '../../types';
 import { BAUD_RATES } from '../../services/acia';
-import { Terminal, Send, Trash2, Keyboard, Cpu, MonitorDot } from 'lucide-react';
+import { Terminal, Send, Trash2, Keyboard, Cpu, MonitorDot } from '../ui/Icons';
 
 interface AciaBreakoutProps {
   acia: AciaState;

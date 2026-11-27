@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { Sun } from 'lucide-react';
+import { Sun } from './ui/Icons';
 
 interface LcdDisplayProps {
   lines: string[];

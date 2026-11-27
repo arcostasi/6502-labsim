@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
-import { Music, Volume2, VolumeX } from 'lucide-react';
+import { Music, Volume2, VolumeX } from '../ui/Icons';
 import { Computer } from '../../services/computer';
 import { TIA_WRITE } from '../../services/tiaRegisters';
 

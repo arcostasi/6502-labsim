@@ -1,12 +1,18 @@
 
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { ArrowRight } from 'lucide-react';
+
+/** Which whitespace the editor marks (line breaks are never marked). */
+export interface WhitespaceMarks {
+  spaces: boolean;
+  tabs: boolean;
+}
 
 interface CodeEditorProps {
   value: string;
   onChange: (val: string) => void;
   activeLine?: number;
   readOnly?: boolean;
+  whitespace?: WhitespaceMarks;
 }
 
 const LINE_HEIGHT = 21; // px, matches leading-5.25
@@ -38,11 +44,32 @@ function highlightLine(line: string): string {
   return comment ? `${html}<span class="text-green-600 italic">${escapeHtml(comment)}</span>` : html;
 }
 
-function highlight(text: string): string {
-  return text.split('\n').map(highlightLine).join('\n');
+// Whitespace markers go into the TEXT parts of the highlighted HTML, never
+// inside tags. A run of spaces becomes as many middle dots (same advance in a
+// monospace font, so nothing moves); a tab keeps its own character, so tab
+// stops are unchanged, and CSS draws an arrow across it (.ws-tab).
+// Spaces are done first: the tab span's own markup contains a space.
+function markWhitespace(html: string, ws: WhitespaceMarks): string {
+  if (!ws.spaces && !ws.tabs) return html;
+  return html
+    .split(/(<[^>]*>)/)
+    .map((part, i) => {
+      if (i % 2 === 1) return part; // a tag
+      let out = part;
+      if (ws.spaces) out = out.replaceAll(/ +/g, (run) => `<span class="ws-space">${'·'.repeat(run.length)}</span>`);
+      if (ws.tabs) out = out.replaceAll('\t', '<span class="ws-tab">\t</span>');
+      return out;
+    })
+    .join('');
 }
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeLine, readOnly }) => {
+export function highlight(text: string, ws: WhitespaceMarks = { spaces: false, tabs: false }): string {
+  return text.split('\n').map((line) => markWhitespace(highlightLine(line), ws)).join('\n');
+}
+
+const NO_MARKS: WhitespaceMarks = { spaces: false, tabs: false };
+
+export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeLine, readOnly, whitespace = NO_MARKS }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -60,7 +87,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeL
   // Highlighting and the line-number column are memoised: the running CPU
   // moves the active line many times a second and must not rebuild either
   // (Microsoft BASIC's source alone is ~7,000 lines).
-  const highlighted = useMemo(() => highlight(value) + '<br/>', [value]);
+  const { spaces, tabs } = whitespace;
+  const highlighted = useMemo(() => highlight(value, { spaces, tabs }) + '<br/>', [value, spaces, tabs]);
   const lineCount = useMemo(() => value.split('\n').length, [value]);
   const lineNumbers = useMemo(
     () => Array.from({ length: lineCount }, (_, i) => (
@@ -80,19 +108,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeL
   }, [activeLine, hasActive]);
 
   return (
-    <div className="relative w-full h-full flex bg-[#1e1e1e] overflow-hidden font-mono">
-      {/* Line Numbers & Execution Indicator */}
-      <div className="relative w-12 shrink-0 bg-[#252526] text-neutral-500 text-xs text-right border-r border-neutral-700 pt-4 pb-4 select-none overflow-hidden">
+    <div className="relative w-full h-full flex bg-[#0e1114] overflow-hidden font-mono">
+      {/* Line Numbers & Execution Indicator: an amber terminal margin */}
+      <div className="relative w-14 shrink-0 bg-[#0b0d10] text-amber-700/70 text-right border-r border-white/[0.06] pt-4 pb-4 select-none overflow-hidden text-[12px] font-medium tracking-wide">
         <div style={{ transform: `translateY(-${scrollTop}px)` }}>
           {lineNumbers}
         </div>
+        {/* Execution pointer: an amber arrow tag over the line number, its tip
+            pointing at the code. The glow sits on the wrapper because a
+            filter on the clipped shape itself would be clipped away. */}
         {hasActive && (
           <div
-            className="absolute left-0 right-0 h-5.25 pr-2 flex items-center justify-end text-yellow-400 font-bold bg-[#252526]"
-            style={{ top: 16 + activeLine! * LINE_HEIGHT - scrollTop }}
+            className="pointer-events-none absolute left-1 right-0 drop-shadow-[0_0_7px_rgba(251,191,36,0.55)]"
+            style={{ top: 16 + activeLine! * LINE_HEIGHT - scrollTop, height: LINE_HEIGHT }}
           >
-            <ArrowRight size={10} className="absolute left-1 text-yellow-500" />
-            {activeLine! + 1}
+            <div
+              className="flex h-full items-center justify-end pr-2.5 text-[12px] font-bold tabular-nums text-[#241703]"
+              style={{
+                background: 'linear-gradient(90deg, #f59e0b, #fcd34d)',
+                clipPath: 'polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%)',
+                borderRadius: '4px 0 0 4px',
+              }}
+            >
+              {activeLine! + 1}
+            </div>
           </div>
         )}
       </div>
@@ -100,21 +139,35 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeL
       {/* Editor Container */}
       <div className="relative flex-1 h-full">
 
+        {/* Screen texture: faint scanlines and darker edges. It sits BEHIND
+            the text, so the code itself stays perfectly crisp. */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: `repeating-linear-gradient(0deg, transparent 0 2px, rgba(0,0,0,0.18) 2px 3px),
+              radial-gradient(ellipse at 50% 40%, transparent 60%, rgba(0,0,0,0.4) 100%)`,
+          }}
+        />
+
         {/* Background Layer (Active Line Highlight) */}
         <div className="absolute inset-0 pt-4 pb-4 pointer-events-none overflow-hidden">
           {hasActive && (
             <div
-              className="w-full bg-[#252526] border-l-2 border-yellow-500/50"
+              className="w-full"
               style={{
                 height: `${LINE_HEIGHT}px`,
+                // Moves in step with the gutter tag (no transition), so the
+                // arrow always points exactly at this band.
                 transform: `translateY(${activeLine! * LINE_HEIGHT - scrollTop}px)`,
-                transition: 'transform 0.05s linear'
+                background: 'linear-gradient(90deg, rgba(251,191,36,0.24), rgba(251,191,36,0.09) 40%, rgba(251,191,36,0.03))',
+                boxShadow: 'inset 0 1px 0 rgba(251,191,36,0.4), inset 0 -1px 0 rgba(251,191,36,0.4), 0 0 18px rgba(251,191,36,0.10)',
               }}
             />
           )}
         </div>
 
-        {/* Highlight Backdrop (lines never wrap, so they stay aligned with the numbers) */}
+        {/* Highlight Backdrop (lines never wrap, so they stay aligned with the numbers). */}
         <div
           ref={backdropRef}
           className="absolute inset-0 p-4 font-mono text-sm leading-5.25 whitespace-pre pointer-events-none text-gray-300 overflow-hidden"
@@ -131,8 +184,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeL
           spellCheck={false}
           readOnly={readOnly}
           wrap="off"
-          className={`absolute inset-0 w-full h-full p-4 font-mono text-sm leading-5.25 bg-transparent text-gray-300 resize-none outline-none caret-white whitespace-pre ${readOnly ? 'cursor-not-allowed opacity-80' : ''}`}
-          style={{ color: 'transparent', caretColor: 'white', tabSize: 8 }}
+          className={`retro-scroll absolute inset-0 w-full h-full p-4 font-mono text-sm leading-5.25 bg-transparent text-gray-300 resize-none outline-none whitespace-pre ${readOnly ? 'cursor-not-allowed opacity-80' : ''}`}
+          style={{ color: 'transparent', caretColor: '#fbbf24', tabSize: 8 }}
         />
       </div>
     </div>

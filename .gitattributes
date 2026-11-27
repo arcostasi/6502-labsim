@@ -6,3 +6,6 @@ examples/microsoft-basic/m6502-lab.asm -text
 examples/microsoft-basic/m6502-lab.patch -text
 examples/microsoft-basic/LICENSE -text
 examples/microsoft-basic/README.md -text
+
+# Example programs: always LF, they are bundled as text into the editor.
+examples/asm/*.asm text eol=lf

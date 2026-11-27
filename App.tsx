@@ -1,17 +1,25 @@
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { generateAssemblyCode } from './services/geminiService';
 import { LcdDisplay } from './components/LcdDisplay';
-import { CodeEditor } from './components/CodeEditor';
+import { CodeEditor, type WhitespaceMarks } from './components/CodeEditor';
 import { CpuBreakout, ViaBreakout, RomBreakout, TiaBreakout, ClockBreakout, AciaBreakout, TiaAudioKeyboard, Crtc6845Board } from './components/Visualizers';
 import { useComputer, usePanZoom } from './hooks';
-import { Cpu, Bot, Bug, ZoomIn, ZoomOut, Maximize, Move, GripVertical, FileCode, FlaskConical, Play, Pause, StepForward, RotateCcw, Trash2 } from 'lucide-react';
+import { LabLogo, Bot, Bug, ZoomIn, ZoomOut, Maximize, Fullscreen, Move, GripVertical, FileCode, FlaskConical, Play, Pause, StepForward, RotateCcw, Trash2, Loader2, Clock, Terminal, Send, HardDrive, SpaceMark, TabMark } from './components/ui/Icons';
+import { NeonRule, RetroButton, IconButton, RetroSelect, StatusLed, TileLabel, BitLeds, toneColor, SHELL, SHELL_GLOW } from './components/ui/Retro';
 import { TestRunner } from './components/TestRunner';
+import { EXAMPLE_GROUPS } from './examples';
+import { boardGridStyle } from './components/ui/boardGrid';
 import { ClockSpeed } from './types';
 
 const EDITOR_MIN_WIDTH = 350;
 const EDITOR_MAX_WIDTH = 800;
 const EDITOR_STORAGE_KEY = '6502-editor-width';
+const WHITESPACE_STORAGE_KEY = '6502-editor-whitespace';
+
+// Bus monitor tiles in the board's top bar.
+const BUS_TILE = 'flex h-11 flex-col justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-black/40 px-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]';
+const BUS_VALUE = 'text-[14px] font-semibold leading-none tabular-nums tracking-[0.04em]';
 
 const App: React.FC = () => {
   const {
@@ -59,6 +67,22 @@ const App: React.FC = () => {
     zoomOut,
   } = usePanZoom(undefined, viewportEl, boardEl);
 
+  // Board grid (ProtoSim style): needs the viewport size, since the layer is
+  // scaled around the viewport's centre.
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    if (!viewportEl) return;
+    const ro = new ResizeObserver(([entry]) => {
+      setViewportSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    ro.observe(viewportEl);
+    return () => ro.disconnect();
+  }, [viewportEl]);
+  const gridStyle = useMemo(
+    () => boardGridStyle(view, viewportSize.width, viewportSize.height),
+    [view, viewportSize],
+  );
+
   // Fit the whole board once it has been laid out (panel sizes settle after
   // the first render). The flag is set inside the timer so StrictMode's
   // double-run effect cannot skip the fit.
@@ -72,9 +96,40 @@ const App: React.FC = () => {
     return () => clearTimeout(id);
   }, [viewportEl, boardEl, resetView]);
 
+  // Full screen for the whole lab. The state follows the browser, so leaving
+  // with Esc is reflected too; after any change the board is fitted again.
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  useEffect(() => {
+    const onChange = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+      setTimeout(resetView, 120);
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, [resetView]);
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen?.();
+  }, []);
+
   const [aiPrompt, setAiPrompt] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [showTestRunner, setShowTestRunner] = useState(false);
+
+  // Editor whitespace markers (spaces / tabs), remembered across sessions.
+  const [whitespace, setWhitespace] = useState<WhitespaceMarks>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(WHITESPACE_STORAGE_KEY) ?? 'null');
+      if (saved && typeof saved === 'object') return { spaces: saved.spaces === true, tabs: saved.tabs === true };
+    } catch { /* storage unavailable or corrupt: use the defaults */ }
+    return { spaces: true, tabs: true };
+  });
+  useEffect(() => {
+    try { localStorage.setItem(WHITESPACE_STORAGE_KEY, JSON.stringify(whitespace)); } catch { /* not persisted */ }
+  }, [whitespace]);
+  const toggleWhitespace = useCallback((key: keyof WhitespaceMarks) => {
+    setWhitespace((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
   // Splitter state
   const [editorWidth, setEditorWidth] = useState(() => {
@@ -147,6 +202,9 @@ const App: React.FC = () => {
     setIsGenerating(false);
   };
 
+  const sourceLines = useMemo(() => sourceCode.split('\n').length, [sourceCode]);
+  const selectedExample = examples.find((ex) => ex.id === selectedExampleId);
+
   let activeLine = -1;
   if (state && lineMapping[state.cpu.pc] !== undefined && !loadedRomName) {
     activeLine = lineMapping[state.cpu.pc];
@@ -154,103 +212,111 @@ const App: React.FC = () => {
 
   if (!state) {
     return (
-      <div className="bg-neutral-900 h-screen text-white flex items-center justify-center">
-        Initializing System...
+      <div className="flex h-screen items-center justify-center gap-3 font-mono text-[12px] font-semibold uppercase tracking-[0.2em] text-neutral-400" style={{ background: SHELL.base }}>
+        <Loader2 size={16} className="animate-spin text-cyan-300" />
+        Initializing system…
       </div>
     );
   }
 
+  const busy = isRunning || !!loadedRomName;
+
   return (
-    <div className="flex flex-col xl:flex-row h-screen bg-[#121212] text-gray-200 font-sans overflow-hidden">
+    <div className="flex h-screen flex-col overflow-hidden text-neutral-200" style={{ background: SHELL.base }}>
+      <NeonRule />
+
+      <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
 
       {/* Editor & Controls (Left) */}
       <div
-        className="w-full flex flex-col border-r border-neutral-800 bg-[#1e1e1e] z-30 shadow-2xl shrink-0"
-        style={{ width: editorWidth }}
+        className="z-30 flex w-full shrink-0 flex-col border-r border-white/[0.06] font-mono shadow-[8px_0_30px_rgba(0,0,0,0.35)]"
+        style={{ width: editorWidth, background: SHELL.panel, backgroundImage: SHELL_GLOW }}
       >
 
         {/* Header */}
-        <div className="h-14 bg-[#252526] border-b border-black flex items-center px-4 shrink-0 justify-between">
-          <h1 className="text-lg font-bold text-white flex items-center gap-2 tracking-wide">
-            <Cpu className="text-yellow-500" />
-            6502 Laboratory Simulator
-          </h1>
-          <button
-            onClick={() => setShowTestRunner(true)}
-            className="flex items-center gap-2 px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded text-xs font-bold transition-colors"
-            title="Open Test Runner"
-          >
+        <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] px-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-300/30 bg-linear-to-b from-cyan-400/20 to-cyan-400/5 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.18),inset_0_1px_0_rgba(255,255,255,0.12)]">
+              <LabLogo size={26} title="6502 Laboratory" />
+            </div>
+            <div className="flex min-w-0 flex-col gap-1 leading-none">
+              <h1 className="truncate bg-linear-to-r from-cyan-200 via-indigo-200 to-fuchsia-300 bg-clip-text text-[15px] font-bold uppercase tracking-[0.08em] text-transparent">
+                6502 Laboratory
+              </h1>
+              <span className="truncate text-[9px] font-medium uppercase tracking-[0.22em] text-neutral-500">Simulator · cycle-exact core</span>
+            </div>
+          </div>
+          <RetroButton tone="magenta" size="sm" onClick={() => setShowTestRunner(true)} title="Open Test Runner">
             <FlaskConical size={14} />
             Test Runner
-          </button>
+          </RetroButton>
         </div>
 
-        {/* Example Selector */}
-        <div className="bg-chip-black border-b border-neutral-800 px-3 py-2 flex items-center gap-2 min-w-0">
-          <FileCode size={14} className="text-cyan-400 shrink-0" />
-          <select
-            value={selectedExampleId}
-            onChange={(e) => loadExample(e.target.value)}
-            disabled={isRunning}
-            className="flex-1 min-w-0 bg-[#252526] border border-neutral-700 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-cyan-500 disabled:opacity-50 cursor-pointer truncate"
-          >
-            {examples.map((ex) => (
-              <option key={ex.id} value={ex.id}>
-                {ex.name} - {ex.description}
-              </option>
-            ))}
-          </select>
-          {loadedRomName && (
-            <button
-              onClick={handleEjectRom}
-              className="shrink-0 p-1.5 bg-[#331111] hover:bg-[#551111] rounded border border-red-900 transition-colors"
-              title="Eject ROM cartridge"
+        {/* Program selector */}
+        <div className="border-b border-white/[0.06] px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <RetroSelect
+              tone="neutral"
+              icon={<FileCode size={14} />}
+              wrapperClassName="flex-1"
+              value={selectedExampleId}
+              onChange={(e) => loadExample(e.target.value)}
+              disabled={isRunning}
+              aria-label="Example program"
             >
-              <Trash2 size={14} className="text-red-400" />
-            </button>
+              {EXAMPLE_GROUPS.map((group) => {
+                const items = examples.filter((ex) => ex.group === group);
+                return items.length > 0 && (
+                  <optgroup key={group} label={group}>
+                    {items.map((ex) => (
+                      <option key={ex.id} value={ex.id} title={ex.description}>
+                        {ex.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
+            </RetroSelect>
+            {loadedRomName && (
+              <IconButton tone="red" active onClick={handleEjectRom} title="Eject ROM cartridge" aria-label="Eject ROM cartridge">
+                <Trash2 size={15} />
+              </IconButton>
+            )}
+          </div>
+          {selectedExample && (
+            <p className="mt-2 text-[11px] leading-snug text-neutral-400">
+              <span className="font-semibold text-cyan-300/90">{selectedExample.group}</span>
+              <span className="text-neutral-600"> · </span>
+              {selectedExample.description}
+            </p>
           )}
         </div>
 
         {/* Execution Controls */}
-        <div className="bg-chip-black border-b border-neutral-800 px-3 py-2 flex items-center gap-2">
-          <button
-            onClick={handleRun}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold transition-all border ${
-              isRunning
-                ? 'bg-red-700 hover:bg-red-600 border-red-500 text-white'
-                : 'bg-green-700 hover:bg-green-600 border-green-500 text-white'
-            }`}
-            title={isRunning ? 'Halt' : 'Run'}
-          >
-            {isRunning ? <Pause size={12} /> : <Play size={12} />}
-            {isRunning ? 'HALT' : 'RUN'}
-          </button>
+        <div className="flex items-center gap-2 border-b border-white/[0.06] bg-black/20 px-4 py-2.5">
+          <RetroButton tone={isRunning ? 'red' : 'green'} size="sm" onClick={handleRun} title={isRunning ? 'Halt' : 'Run'} className="min-w-[70px]">
+            {isRunning ? <Pause size={13} /> : <Play size={13} />}
+            {isRunning ? 'Halt' : 'Run'}
+          </RetroButton>
+          <RetroButton tone="blue" size="sm" onClick={handleStep} disabled={isRunning} title="Step one instruction">
+            <StepForward size={13} />
+            Step
+          </RetroButton>
+          <RetroButton size="sm" onClick={handleReset} title="Reset">
+            <RotateCcw size={13} />
+            Rst
+          </RetroButton>
 
-          <button
-            onClick={handleStep}
-            disabled={isRunning}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-800 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed rounded text-xs font-bold text-white transition-all border border-blue-600"
-            title="Step"
-          >
-            <StepForward size={12} />
-            STEP
-          </button>
+          <div className="mx-0.5 h-6 w-px bg-white/10" />
 
-          <button
-            onClick={handleReset}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-neutral-700 hover:bg-neutral-600 rounded text-xs font-bold text-white transition-all border border-neutral-500"
-            title="Reset"
-          >
-            <RotateCcw size={12} />
-            RST
-          </button>
-
-          <div className="h-6 w-px bg-neutral-700 mx-1"></div>
-
-          <select
+          <RetroSelect
+            tone="amber"
+            icon={<Clock size={14} />}
+            wrapperClassName="flex-1"
+            className="font-semibold"
             value={clockSpeed}
             onChange={(e) => setClockSpeed(Number(e.target.value) as ClockSpeed)}
-            className="flex-1 min-w-0 bg-[#252526] text-xs text-yellow-400 font-bold outline-none border border-neutral-600 rounded px-2 py-1.5 focus:border-yellow-500 cursor-pointer"
+            aria-label="Clock speed"
           >
             <option value={ClockSpeed.MANUAL}>MANUAL (Step)</option>
             <option value={ClockSpeed.SLOW}>1 Hz (Slow)</option>
@@ -259,15 +325,57 @@ const App: React.FC = () => {
             <option value={ClockSpeed.ULTRA}>1 kHz (Ultra)</option>
             <option value={ClockSpeed.MHZ1}>1 MHz (Real-time)</option>
             <option value={ClockSpeed.ATARI_2600}>1.19 MHz (Atari 2600)</option>
-          </select>
+          </RetroSelect>
+        </div>
+
+        {/* Editor tab strip */}
+        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-white/[0.06] px-4 text-[11px]" style={{ background: SHELL.base }}>
+          <span className="flex min-w-0 items-center gap-2 rounded-t-md border-b-2 border-amber-400/80 py-2 text-neutral-200">
+            <Terminal size={13} className="shrink-0 text-amber-300" />
+            <span className="truncate font-medium">{loadedRomName ?? selectedExample?.file ?? `${selectedExampleId}.asm`}</span>
+          </span>
+          <span className="ml-auto shrink-0 tabular-nums text-neutral-500">{sourceLines.toLocaleString()} lines</span>
+          {busy && (
+            <span
+              className="shrink-0 rounded-full border px-2 py-px text-[9px] font-semibold uppercase tracking-[0.16em]"
+              style={{ color: toneColor('amber'), borderColor: toneColor('amber', 0.4), background: toneColor('amber', 0.1) }}
+            >
+              Read-only
+            </span>
+          )}
+          {/* Whitespace markers: spaces and tabs only (line breaks are never shown) */}
+          <div role="group" aria-label="Show whitespace" className="flex shrink-0 items-center gap-0.5 rounded-lg border border-white/[0.08] bg-black/30 p-0.5">
+            <IconButton
+              variant="ghost"
+              size="xs"
+              active={whitespace.spaces}
+              aria-pressed={whitespace.spaces}
+              onClick={() => toggleWhitespace('spaces')}
+              title={whitespace.spaces ? 'Hide spaces' : 'Show spaces (·)'}
+              aria-label="Show spaces"
+            >
+              <SpaceMark size={14} />
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              size="xs"
+              active={whitespace.tabs}
+              aria-pressed={whitespace.tabs}
+              onClick={() => toggleWhitespace('tabs')}
+              title={whitespace.tabs ? 'Hide tabs' : 'Show tabs (→)'}
+              aria-label="Show tabs"
+            >
+              <TabMark size={14} />
+            </IconButton>
+          </div>
         </div>
 
         {/* Code Editor */}
-        <div className="flex-1 flex flex-col relative group overflow-hidden bg-[#1e1e1e]">
+        <div className="relative flex flex-1 flex-col overflow-hidden">
           {error && (
-            <div className="absolute top-2 left-10 right-2 bg-red-900/90 text-red-100 text-xs p-2 rounded border border-red-500 z-20 flex items-start gap-2 shadow-lg backdrop-blur-sm">
-              <Bug size={14} className="shrink-0 mt-0.5" />
-              <span className="font-mono whitespace-pre-wrap">{error}</span>
+            <div className="absolute left-16 right-3 top-3 z-20 flex items-start gap-2 rounded-lg border border-red-400/40 bg-[#1a0d10]/90 p-2.5 text-[12px] text-red-100 shadow-[0_8px_24px_rgba(0,0,0,0.5),0_0_20px_rgba(248,113,113,0.15)] backdrop-blur-md">
+              <Bug size={14} className="mt-0.5 shrink-0 text-red-300" />
+              <span className="whitespace-pre-wrap">{error}</span>
             </div>
           )}
 
@@ -275,38 +383,38 @@ const App: React.FC = () => {
             value={sourceCode}
             onChange={setSourceCode}
             activeLine={activeLine}
-            readOnly={isRunning || !!loadedRomName}
+            readOnly={busy}
+            whitespace={whitespace}
           />
           {loadedRomName && (
-            <div className="absolute inset-0 bg-black/80 flex items-center justify-center z-10 backdrop-blur-sm">
-              <div className="text-center">
-                <p className="text-neutral-400 font-bold mb-2">Cartridge Inserted</p>
-                <p className="text-yellow-500 font-mono">{loadedRomName}</p>
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0b0d10]/85 backdrop-blur-sm">
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-amber-300/25 bg-white/[0.03] px-8 py-6 text-center shadow-[0_10px_30px_rgba(0,0,0,0.5),0_0_30px_rgba(251,191,36,0.08)]">
+                <HardDrive size={28} className="text-amber-300" />
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-neutral-400">Cartridge inserted</p>
+                <p className="text-[14px] font-semibold text-amber-300">{loadedRomName}</p>
               </div>
             </div>
           )}
         </div>
 
         {/* AI Prompt */}
-        <div className="p-3 bg-[#252526] border-t border-black">
-          <div className="flex items-center gap-2 bg-[#181818] rounded p-1 border border-neutral-700 focus-within:border-purple-500 transition-colors">
-            <Bot size={16} className="text-purple-400 ml-1" />
+        <div className="shrink-0 border-t border-white/[0.06] p-3" style={{ background: SHELL.panel }}>
+          <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/40 p-1 pl-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-[border-color,box-shadow] focus-within:border-fuchsia-400/50 focus-within:shadow-[0_0_0_3px_rgba(232,121,249,0.12)]">
+            <Bot size={16} className="shrink-0 text-fuchsia-300" />
             <input
               type="text"
-              placeholder="Generate assembly..."
-              className="bg-transparent border-none text-xs text-white flex-1 focus:outline-none h-8"
+              placeholder="Describe a program to generate…"
+              aria-label="Describe a program to generate"
+              className="h-8 min-w-0 flex-1 bg-transparent text-[12px] text-neutral-100 placeholder:text-neutral-500 focus:outline-none"
               value={aiPrompt}
               onChange={(e) => setAiPrompt(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAi()}
               disabled={isRunning}
             />
-            <button
-              onClick={handleAi}
-              disabled={isGenerating || isRunning}
-              className="text-[10px] bg-purple-700 hover:bg-purple-600 text-white px-2 py-1 rounded font-bold disabled:opacity-50"
-            >
-              {isGenerating ? '...' : 'GEN'}
-            </button>
+            <RetroButton tone="magenta" size="sm" onClick={handleAi} disabled={isGenerating || isRunning || !aiPrompt} title="Generate assembly">
+              {isGenerating ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+              Gen
+            </RetroButton>
           </div>
         </div>
       </div>
@@ -315,113 +423,108 @@ const App: React.FC = () => {
       <button
         type="button"
         aria-label="Resize editor panel"
-        className="hidden xl:flex w-2 bg-chip-black hover:bg-[#333] cursor-col-resize items-center justify-center z-40 border-x border-neutral-800 transition-colors group"
+        className="group z-40 hidden w-2 cursor-col-resize items-center justify-center border-x border-white/[0.05] transition-colors hover:bg-cyan-400/10 xl:flex"
+        style={{ background: SHELL.base }}
         onMouseDown={handleSplitterMouseDown}
       >
-        <GripVertical size={12} className="text-neutral-600 group-hover:text-neutral-400 transition-colors" />
+        <GripVertical size={12} className="text-neutral-600 transition-colors group-hover:text-cyan-300" />
       </button>
 
       {/* Main PCB Visualizer (Right) */}
-      <div className="flex-1 bg-[#101010] relative overflow-hidden flex flex-col">
+      <div className="relative flex flex-1 flex-col overflow-hidden" style={{ background: SHELL.base }}>
 
-        {/* Top Info Bar */}
-        <div className="h-14 bg-chip-black border-b border-black flex items-center px-6 gap-8 shadow-2xl z-20 shrink-0">
-          <div className="flex items-center gap-2">
-            <div className={`w-3 h-3 rounded-full ${isRunning ? 'bg-green-500 shadow-[0_0_10px_lime]' : 'bg-red-500 shadow-[0_0_10px_red]'} transition-colors duration-300`}></div>
-            <span className="text-xs font-mono font-bold text-neutral-400 tracking-wider">PWR</span>
+        {/* Top Info Bar: bus monitor */}
+        <div className="z-20 flex h-16 shrink-0 items-center gap-3 border-b border-white/[0.06] px-4 font-mono shadow-[0_8px_24px_rgba(0,0,0,0.35)]" style={{ background: SHELL.panel }}>
+          <div className={BUS_TILE}>
+            <TileLabel tone={isRunning ? 'green' : 'red'}>Power</TileLabel>
+            <span className="flex items-center gap-2">
+              <StatusLed tone={isRunning ? 'green' : 'red'} on />
+              <span className="text-[13px] font-semibold leading-none" style={{ color: toneColor(isRunning ? 'green' : 'red') }}>
+                {isRunning ? 'RUN' : 'HALT'}
+              </span>
+            </span>
           </div>
 
-          <div className="h-8 w-px bg-neutral-800"></div>
-
-          <div className="items-center gap-6 text-xs font-mono hidden lg:flex">
-            {/* ADDRESS BUS with LEDs */}
-            <div className="flex flex-col gap-1">
-              <span className="text-neutral-500 text-[9px] tracking-wider">ADDRESS BUS</span>
-              <div className="flex items-center gap-2">
-                <div className="flex gap-0.5">
-                  {Array.from({ length: 16 }).map((_, i) => {
-                    const bit = (state.bus.address >> (15 - i)) & 1;
-                    return (
-                      <div
-                        key={`addr-bit-${15 - i}`}
-                        className={`w-2 h-2 rounded-full transition-colors ${bit ? 'bg-yellow-400 shadow-[0_0_4px_#facc15]' : 'bg-yellow-900/50'}`}
-                      />
-                    );
-                  })}
-                </div>
-                <span className="text-yellow-400 font-bold text-sm leading-none">
-                  {state.bus.address.toString(16).toUpperCase().padStart(4,'0')}
+          <div className="hidden items-center gap-3 lg:flex">
+            <div className={BUS_TILE}>
+              <TileLabel tone="amber">Address bus</TileLabel>
+              <span className="flex items-center gap-3">
+                <BitLeds value={state.bus.address} bits={16} tone="amber" />
+                <span className={BUS_VALUE} style={{ color: toneColor('amber'), textShadow: `0 0 8px ${toneColor('amber', 0.35)}` }}>
+                  ${state.bus.address.toString(16).toUpperCase().padStart(4, '0')}
                 </span>
-              </div>
+              </span>
             </div>
 
-            {/* DATA BUS with LEDs */}
-            <div className="flex flex-col gap-1">
-              <span className="text-neutral-500 text-[9px] tracking-wider">DATA BUS</span>
-              <div className="flex items-center gap-2">
-                <div className="flex gap-0.5">
-                  {Array.from({ length: 8 }).map((_, i) => {
-                    const bit = (state.bus.data >> (7 - i)) & 1;
-                    return (
-                      <div
-                        key={`data-bit-${7 - i}`}
-                        className={`w-2 h-2 rounded-full transition-colors ${bit ? 'bg-blue-400 shadow-[0_0_4px_#60a5fa]' : 'bg-blue-900/50'}`}
-                      />
-                    );
-                  })}
-                </div>
-                <span className="text-blue-400 font-bold text-sm leading-none">
-                  {state.bus.data.toString(16).toUpperCase().padStart(2,'0')}
+            <div className={BUS_TILE}>
+              <TileLabel tone="blue">Data bus</TileLabel>
+              <span className="flex items-center gap-3">
+                <BitLeds value={state.bus.data} bits={8} tone="blue" />
+                <span className={BUS_VALUE} style={{ color: toneColor('blue'), textShadow: `0 0 8px ${toneColor('blue', 0.35)}` }}>
+                  ${state.bus.data.toString(16).toUpperCase().padStart(2, '0')}
                 </span>
-              </div>
+              </span>
             </div>
 
-            {/* MODE */}
-            <div className="flex flex-col gap-1">
-              <span className="text-neutral-500 text-[9px] tracking-wider">MODE</span>
-              <span className={`font-bold text-sm leading-none ${state.bus.rw ? 'text-green-400 drop-shadow-[0_0_5px_rgba(74,222,128,0.5)]' : 'text-red-400 drop-shadow-[0_0_5px_rgba(248,113,113,0.5)]'}`}>
+            <div className={BUS_TILE}>
+              <TileLabel tone={state.bus.rw ? 'green' : 'red'}>R/W</TileLabel>
+              <span
+                className="rounded-full border px-2 py-px text-center text-[10px] font-semibold tracking-[0.14em]"
+                style={{
+                  color: toneColor(state.bus.rw ? 'green' : 'red'),
+                  borderColor: toneColor(state.bus.rw ? 'green' : 'red', 0.4),
+                  background: toneColor(state.bus.rw ? 'green' : 'red', 0.1),
+                }}
+              >
                 {state.bus.rw ? 'READ' : 'WRITE'}
               </span>
             </div>
           </div>
+
+          {/* Full screen: one button and icon for both states, lit while active. */}
+          <IconButton
+            className="ml-auto"
+            tone="cyan"
+            active={isFullscreen}
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Exit full screen (Esc)' : 'Full screen'}
+            aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+            aria-pressed={isFullscreen}
+          >
+            <Fullscreen size={18} />
+          </IconButton>
         </div>
 
         {/* Viewport (Interactive Area) */}
         <div
           ref={setViewportEl}
-          className="flex-1 overflow-hidden bg-[#0d0d0d] relative cursor-grab active:cursor-grabbing select-none"
+          className="relative flex-1 cursor-grab select-none overflow-hidden active:cursor-grabbing"
+          style={{
+            // The grid is drawn here in screen space (1 px sharp at any zoom)
+            // and follows the board with the same easing as its transform.
+            ...gridStyle,
+            transition: isDragging.current ? 'none' : 'background-position 0.1s ease-out, background-size 0.1s ease-out',
+          }}
         >
 
           {/* View Controls */}
-          <div className="absolute bottom-14 left-4 z-50 flex flex-col gap-2 bg-[#252526]/90 p-1.5 rounded-lg border border-neutral-700 shadow-xl backdrop-blur-sm">
-            <button
-              onClick={zoomIn}
-              className="p-1.5 hover:bg-white/10 rounded text-neutral-300 hover:text-white transition-colors cursor-pointer"
-              title="Zoom In"
-            >
+          <div className="absolute bottom-4 right-4 z-50 flex flex-col gap-1 rounded-xl border border-white/10 bg-[#0f1216]/85 p-1 shadow-[0_10px_30px_rgba(0,0,0,0.5)] backdrop-blur-md">
+            <IconButton variant="ghost" onClick={zoomIn} title="Zoom in" aria-label="Zoom in">
               <ZoomIn size={18} />
-            </button>
-            <button
-              onClick={zoomOut}
-              className="p-1.5 hover:bg-white/10 rounded text-neutral-300 hover:text-white transition-colors cursor-pointer"
-              title="Zoom Out"
-            >
+            </IconButton>
+            <IconButton variant="ghost" onClick={zoomOut} title="Zoom out" aria-label="Zoom out">
               <ZoomOut size={18} />
-            </button>
-            <div className="h-px w-full bg-neutral-700 my-0.5"></div>
-            <button
-              onClick={resetView}
-              className="p-1.5 hover:bg-white/10 rounded text-neutral-300 hover:text-white transition-colors cursor-pointer"
-              title="Fit board to view"
-            >
+            </IconButton>
+            <div className="mx-1.5 my-0.5 h-px bg-white/10" />
+            <IconButton variant="ghost" onClick={resetView} title="Fit board to view" aria-label="Fit board to view">
               <Maximize size={18} />
-            </button>
+            </IconButton>
           </div>
 
           {/* Nav Hint */}
-          <div className="absolute bottom-4 left-4 z-40 text-[10px] text-neutral-500 flex items-center gap-1.5 bg-black/40 px-2 py-1 rounded pointer-events-none">
+          <div className="pointer-events-none absolute bottom-4 left-4 z-40 flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-black/50 px-3 py-1 font-mono text-[10px] text-neutral-400 backdrop-blur-sm">
             <Move size={12} />
-            <span>Drag to Pan • Scroll to Zoom</span>
+            <span>Drag to pan · Scroll to zoom</span>
           </div>
 
           {/* Transform Container */}
@@ -431,18 +534,14 @@ const App: React.FC = () => {
             style={{
               transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
               transition: isDragging.current ? 'none' : 'transform 0.1s ease-out',
-              willChange: 'transform',
+              // Only hint a compositor layer while dragging. A permanent
+              // will-change makes the browser rasterise the board once and
+              // then stretch that bitmap, so text and chips go blurry when
+              // zoomed in; without it they are re-rendered sharp at each scale.
+              willChange: isDragging.current ? 'transform' : 'auto',
               transformOrigin: 'center center',
             }}
           >
-            {/* Dark Grid Background */}
-            <div className="absolute -inset-1250 opacity-20 pointer-events-none"
-              style={{
-                backgroundImage: 'linear-gradient(#333 1px, transparent 1px), linear-gradient(90deg, #333 1px, transparent 1px)',
-                backgroundSize: '40px 40px'
-              }}>
-            </div>
-
             {/* Content: sized to the board (it lives on a pan/zoom canvas) */}
             <div className="relative w-max mx-auto flex flex-col gap-16 z-10 p-20 mt-12">
               <div ref={setBoardEl} className="flex flex-row gap-10 justify-center items-start">
@@ -528,15 +627,16 @@ const App: React.FC = () => {
         {/* Test Runner Panel */}
         {showTestRunner && (
           <div
-            className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-8"
+            className="absolute inset-0 z-50 flex items-center justify-center bg-[#05070a]/80 p-8 backdrop-blur-sm"
           >
             <div
-              className="w-full max-w-5xl h-[85vh] bg-chip-black rounded-xl shadow-2xl border border-neutral-700 overflow-hidden"
+              className="w-full max-w-5xl h-[85vh] rounded-2xl overflow-hidden border border-white/10 shadow-[0_0_0_1px_#000,0_24px_70px_rgba(0,0,0,0.75),0_0_60px_rgba(139,92,246,0.14)]"
             >
               <TestRunner onClose={() => setShowTestRunner(false)} />
             </div>
           </div>
         )}
+      </div>
       </div>
     </div>
   );
