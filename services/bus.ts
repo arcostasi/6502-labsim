@@ -61,10 +61,6 @@ export class Bus implements BusInterface {
     this.crtc = crtc;
   }
 
-  public setTiaInstructionCycleOffset(offset: number) {
-    this.tia.instructionCycleOffset = offset;
-  }
-
   public reset() {
     this.memory.fill(0);
     this.lastAddress = 0;
@@ -248,15 +244,11 @@ export class Bus implements BusInterface {
   private writeAtari(addr: number, val: number) {
     this.dataLatch = val;
 
-    // TIA Write ($0000-$003F and mirrors)
+    // TIA Write ($0000-$003F and mirrors).
+    // The CPU advances the TIA to the correct color clock before each access
+    // (see CPU6502 cycle hook), so writes are applied immediately here.
     if ((addr & TIA_MASK) === TIA_SELECT) {
-      const delay = this.tia.instructionCycleOffset || 0;
-      if (typeof (this.tia as any).writeWithDelay === 'function') {
-        (this.tia as any).writeWithDelay(addr & 0x3F, val, delay);
-      } else {
-        this.tia.write(addr & 0x3F, val);
-      }
-      this.tia.instructionCycleOffset = 0;
+      this.tia.write(addr & 0x3F, val);
       return;
     }
 

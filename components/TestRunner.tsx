@@ -539,7 +539,7 @@ export const TestRunner: React.FC<TestRunnerProps> = ({ onClose }) => {
             {/* Tests in Category */}
             {expandedCategories[category] && (
               <div className="border border-neutral-800 border-t-0 rounded-b overflow-hidden">
-                {tests.map((test, idx) => {
+                {tests.map((test) => {
                   const result = results[test.name];
                   const status = result?.status || 'pending';
                   const isSelected = selectedTests.has(test.name);

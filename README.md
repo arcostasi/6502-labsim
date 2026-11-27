@@ -101,8 +101,9 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 ## Stack
 
 - [React 19](https://react.dev) + [TypeScript 7](https://www.typescriptlang.org)
-- [Vite 8](https://vitejs.dev)
-- [Tailwind CSS v4](https://tailwindcss.com)
+- [Vite 8](https://vite.dev) (Rolldown bundler)
+- [Tailwind CSS v4](https://tailwindcss.com) via the official `@tailwindcss/vite` plugin (no PostCSS config)
+- [Vitest 5](https://vitest.dev) for unit tests
 - [Lucide React](https://lucide.dev) (icons)
 - Google Gemini via the REST API (native `fetch`, no SDK dependency)
 
@@ -122,6 +123,7 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 │   ├── via.ts           # VIA 6522
 │   ├── acia.ts          # ACIA 6551
 │   ├── tia.ts           # TIA (Atari 2600)
+│   ├── crtRenderer.ts   # CRT presentation (WebGL2 / Canvas 2D)
 │   ├── tiaRegisters.ts  # TIA register definitions
 │   ├── riot.ts          # RIOT 6532
 │   ├── crtc6845.ts      # MC6845 CRTC
@@ -131,6 +133,7 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 │   ├── useComputer.ts   # Main simulation state & controls
 │   └── usePanZoom.ts    # Canvas pan/zoom interaction
 ├── docs/                # Technical documentation per chip
+├── test/                # Vitest unit tests (TIA raster & timing)
 ├── tests/               # 6502 test sources (.s/.asm) and listings
 │   └── lorenz/          # Lorenz illegal-opcode suite
 ├── examples.ts          # Built-in assembly examples
@@ -143,7 +146,7 @@ The editor includes an AI prompt bar powered by the **Google Gemini API**. Type 
 
 ## Requirements
 
-- **Node.js 20+** (18 minimum)
+- **Node.js 22.12+** (or 24+) — required by Vitest 5 and Vite 8
 - A modern browser (Chrome / Edge / Firefox — Web Audio API required for TIA audio)
 
 ---
@@ -190,7 +193,7 @@ npm run build
 npm run preview
 ```
 
-Output is written to `dist/`. Chunks are split on: React/ReactDOM and Lucide icons.
+Output is written to `dist/`. Vendor code is split into two chunks via Rolldown's `codeSplitting` groups: `vendor-react` (React/ReactDOM) and `vendor-icons` (Lucide).
 
 ---
 
@@ -210,6 +213,22 @@ mads -o:tests/lorenz/alrb.bin tests/lorenz/alrb.asm
 ```
 
 See [tests/README.md](tests/README.md) for full attribution, licensing information for each test suite, and detailed assembly instructions.
+
+### Unit tests (TIA raster & timing)
+
+Deterministic unit tests for the emulation core live in `test/` and run with [Vitest](https://vitest.dev):
+
+```bash
+npm test          # run once
+npm run test:watch
+npm run lint      # type-check with tsc
+```
+
+They lock the TIA timing and raw raster behaviour — 228 color clocks per line, 76 CPU cycles per line, the 3:1 color-clock/CPU ratio, WSYNC/VSYNC/VBLANK, variable frame height, mid-line register changes, object strobes (RESP/RESM/RESBL), HMOVE/HMCLR, reflection, NUSIZ copies, vertical delay, priority, score mode, and collisions (including occluded objects that still collide). Assertions compare the **raw** raster (TIA color codes), never the post-processed CRT image.
+
+### CRT presentation
+
+Video presentation is fully decoupled from the emulation core (`services/crtRenderer.ts`). The renderer consumes the TIA raw raster (one color code per visible clock) plus the palette LUT and applies, on the GPU when available: palette lookup, an optional fast composite pass, a beam/scanline profile computed in **source-line space** (stable at any canvas size), phosphor persistence (exponential decay in linear RGB), and gamma. It uses **WebGL2** with a **Canvas 2D fallback**, and sizes the backing buffer by `devicePixelRatio`. No CRT effect ever alters emulation state.
 
 ---
 

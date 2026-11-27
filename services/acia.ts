@@ -53,7 +53,6 @@ const CMD_DTR         = 0x01;  // Bit 0: Data Terminal Ready
 // Control Register Bits
 const CTRL_STOP_BITS  = 0x80;  // Bit 7: Stop Bit Number
 const CTRL_WORD_LEN   = 0x60;  // Bits 6-5: Word Length
-const CTRL_RX_CLK     = 0x10;  // Bit 4: Receiver Clock Source
 const CTRL_BAUD_RATE  = 0x0F;  // Bits 3-0: Baud Rate Select
 
 // Baud rate table (for display purposes)

@@ -27,6 +27,23 @@ export class Computer {
     this.crtc = new CRTC6845();
     this.bus = new Bus(this.tia, this.via, this.riot, this.acia, this.crtc);
     this.cpu = new CPU6502(this.bus);
+
+    // Lock the cycle-clocked peripherals (TIA at 3x, RIOT at 1x) to the CPU.
+    // The hook fires once per CPU cycle DURING instruction execution, so every
+    // TIA register access lands at the correct color clock. Only active in
+    // Atari 2600 mode; Ben Eater / test modes leave the TIA untouched.
+    this.cpu.setCycleHook((cpuCycles) => this.tickAtariPeripherals(cpuCycles));
+  }
+
+  private tickAtariPeripherals(cpuCycles: number) {
+    if (this.bus.mode !== 'ATARI_2600') return;
+    const colorClocks = cpuCycles * 3;
+    for (let i = 0; i < colorClocks; i++) {
+      this.tia.step();
+    }
+    for (let i = 0; i < cpuCycles; i++) {
+      this.riot.clockPulse();
+    }
   }
 
   public reset(romImage?: Uint8Array) {
@@ -75,16 +92,6 @@ export class Computer {
     this.cycles += cpuCycles;
   }
 
-  private advanceAtariCpuCycle(cpuCycles: number) {
-    for (let i = 0; i < cpuCycles * 3; i++) {
-      this.tia.step();
-    }
-
-    for (let i = 0; i < cpuCycles; i++) {
-      this.riot.clockPulse();
-    }
-  }
-
   private advanceWsyncCycle() {
     this.tia.step();
     if (this.tia.wsyncActive) this.tia.step();
@@ -113,14 +120,10 @@ export class Computer {
       return;
     }
 
-    // CRITICAL: CPU executes FIRST, then TIA advances
-    // This matches the working prototype timing where writes to TIA
-    // happen before hClock advances, ensuring correct sprite positioning
+    // The CPU advances the TIA/RIOT in lock-step via the cycle hook, so every
+    // bus access is applied at the correct color clock. No post-instruction
+    // catch-up is needed here.
     const cpuCycles = this.cpu.clock();
-
-    // TIA runs 3x CPU speed - advance after CPU execution
-    this.advanceAtariCpuCycle(cpuCycles);
-
     this.cycles += cpuCycles;
   }
 
@@ -149,8 +152,8 @@ export class Computer {
         continue;
       }
 
+      // CPU advances the TIA/RIOT via the cycle hook.
       const cpuCycles = this.cpu.clock();
-      this.advanceAtariCpuCycle(cpuCycles);
       cyclesExecuted += cpuCycles;
     }
 
@@ -249,6 +252,28 @@ export class Computer {
   // This avoids the expensive Array.from() copy in getState()
   public getTiaFrameBuffer(): Uint32Array {
     return this.tia.getFrameBufferDirect();
+  }
+
+  // Raw raster access for the decoupled CRT renderer (color codes + palette).
+  public getTiaRawFrameBuffer(): Uint8Array {
+    return this.tia.getRawFrameBuffer();
+  }
+
+  public getTiaFrameWidth(): number {
+    return this.tia.getFrameWidth();
+  }
+
+  public getTiaFrameHeight(): number {
+    return this.tia.getFrameHeight();
+  }
+
+  public getTiaPalette(): Uint32Array {
+    return this.tia.getPaletteRGB();
+  }
+
+  // Scanline where active video starts in the last published frame (-1 if none).
+  public getTiaActiveStartLine(): number {
+    return this.tia.getActiveStartLine();
   }
 
   // Get TIA config without copying framebuffer

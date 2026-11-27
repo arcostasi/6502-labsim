@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Switch } from '../ui/Switch';
 import { TiaState } from '../../types';
 import { Computer } from '../../services/computer';
+import { CrtRenderer, DEFAULT_CRT_OPTIONS, CrtBackend } from '../../services/crtRenderer';
 
 interface TiaBreakoutProps {
   tia: TiaState;
@@ -40,10 +41,22 @@ const TV_SYSTEMS = {
   }
 };
 
-// TIA constants - these NEVER change regardless of TV system
-const TIA_WIDTH = 160;
+// TIA constants - nominal visible geometry used only for the 4:3 CSS viewport.
+// The actual raster width comes from the TIA at render time; the height is a
+// fixed TV-standard visible window so the picture stays vertically locked.
 const TIA_HEIGHT = 192;
-const LEFT_EDGE_MASK_PIXELS = 1;
+
+// Scanlines shown by the display window, per TV standard. Fixed on purpose:
+// frames longer than this are cropped and shorter ones padded, so the picture
+// never zooms or shifts when a game varies its line count between kernels.
+const NTSC_PRESENT_LINES = 192;
+const PAL_PRESENT_LINES = 242;
+
+// First raster row shown. The TIA raster is indexed by absolute scanline since
+// VSYNC (blanked lines keep their slot), so the window skips the VSYNC +
+// vertical-blank region: NTSC 3 + 37 lines, PAL 3 + 45.
+const NTSC_CROP_TOP = 40;
+const PAL_CROP_TOP = 48;
 
 // Scale multipliers for display
 const SCALE_OPTIONS = [1, 2, 3, 4] as const;
@@ -85,14 +98,17 @@ export const TiaBreakout: React.FC<TiaBreakoutProps> = ({
   // Scanline effect intensity
   const [scanlineIntensity, setScanlineIntensity] = useState<ScanlineOption>(1);
 
-  // CRITICAL: Canvas internal dimensions are ALWAYS 160x192 (TIA native resolution)
-  // The aspect ratio correction happens ONLY in CSS, never in the framebuffer
-  // Atari 2600 pixels are NOT square - they are stretched horizontally on CRT
-  // The 160 horizontal pixels fill the same width as the 4:3 aspect requires
-  // For proper 4:3: displayWidth = visibleHeight * (4/3) = 192 * 4/3 = 256 CSS pixels
-  const aspectCorrectedWidth = Math.round(TIA_HEIGHT * (4 / 3)); // Always 256 for 4:3
-  const displayWidth = aspectCorrectedWidth * scale;  // CSS width only
-  const displayHeight = TIA_HEIGHT * scale;           // CSS height only
+  // Requested on-screen height in CSS pixels. The renderer owns the final
+  // geometry: it locks the backing buffer to an integer number of physical rows
+  // per scanline and derives the 4:3 width from it. Aspect correction and pixel
+  // scaling live in the renderer, never in the raster.
+  const displayHeight = TIA_HEIGHT * scale;
+
+  // Expose the requested size to the independent render loop via a ref.
+  const displayHeightRef = useRef(displayHeight);
+  useEffect(() => {
+    displayHeightRef.current = displayHeight;
+  }, [displayHeight]);
 
   const [resetPressed, setResetPressed] = useState(false);
   const [selectPressed, setSelectPressed] = useState(false);
@@ -118,16 +134,6 @@ export const TiaBreakout: React.FC<TiaBreakoutProps> = ({
       case 1: return 'LOW';
       case 2: return 'MED';
       case 3: return 'HIGH';
-    }
-  };
-
-  // Calculate scanline CSS opacity based on intensity
-  const getScanlineOpacity = () => {
-    switch (scanlineIntensity) {
-      case 0: return 0;
-      case 1: return 0.15;
-      case 2: return 0.25;
-      case 3: return 0.4;
     }
   };
 
@@ -201,90 +207,96 @@ export const TiaBreakout: React.FC<TiaBreakoutProps> = ({
     tiaRef.current = tia;
   });
 
-  // Independent render loop for smooth TIA display
-  // This runs at 60fps completely independent of React state updates
-  // CRITICAL: Canvas is ALWAYS 160x192 - this matches the TIA framebuffer exactly
+  // Effect option refs (read inside the independent render loop without
+  // restarting it). Scanline intensity 0..3 maps to a beam-profile strength.
+  const scanlineRef = useRef(scanlineIntensity);
+  useEffect(() => { scanlineRef.current = scanlineIntensity; }, [scanlineIntensity]);
+
+  // Detected renderer backend (webgl2 / canvas2d) shown in the status bar.
+  const [backend, setBackend] = useState<CrtBackend>('canvas2d');
+
+  // Grayscale palette cache for the COLOR/BW switch (BW derives luma per code).
+  const grayPaletteRef = useRef<Uint32Array>(new Uint32Array(128));
+
+  // Independent CRT render loop, fully decoupled from emulation timing.
+  // The renderer consumes the TIA RAW raster (color codes) + palette LUT and
+  // owns ALL presentation: palette lookup, beam/scanline profile, phosphor,
+  // composite, aspect and DPR scaling. The canvas backing buffer is sized by
+  // devicePixelRatio; the logical 4:3 viewport is set in CSS.
   useEffect(() => {
     if (!canvasRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.imageSmoothingEnabled = false;
-
-    // FIXED: Canvas internal resolution is ALWAYS 160x192 (TIA native)
-    // This ensures 1:1 mapping between framebuffer and canvas pixels
-    canvas.width = TIA_WIDTH;
-    canvas.height = TIA_HEIGHT;
-
-    // Pre-allocate ImageData at fixed TIA resolution
-    const imgData = ctx.createImageData(TIA_WIDTH, TIA_HEIGHT);
-    const imgDataArray = imgData.data;
+    const renderer = new CrtRenderer(canvasRef.current);
+    setBackend(renderer.backend);
 
     let animationId: number;
-    let isRunning = true;
+    let running = true;
+    let last = performance.now();
 
-    const renderFrame = () => {
-      if (!isRunning) return;
+    const renderFrame = (now: number) => {
+      if (!running) return;
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
 
-      // Get framebuffer directly from Computer (high-performance path)
       const compRef = computerRefStable.current;
-      const frameBuffer = compRef?.current?.getTiaFrameBuffer();
-      const config = compRef?.current?.getTiaConfig();
+      const comp = compRef?.current;
+      if (comp) {
+        const raw = comp.getTiaRawFrameBuffer();
+        const w = comp.getTiaFrameWidth();
+        const config = comp.getTiaConfig();
 
-      if (frameBuffer && config) {
-        const isBW = config.colorMode === 'BW';
+        // The frame is double-buffered by the TIA, so reads are whole and
+        // tear-free. The display window is a FIXED number of scanlines,
+        // independent of how many lines the current frame produced. Frames that
+        // run longer are cropped, shorter ones are padded with black — so the
+        // picture never zooms or shifts when a game switches kernel (which is
+        // what Pitfall! does while jumping).
+        const presentLines = config?.format === 'PAL' ? PAL_PRESENT_LINES : NTSC_PRESENT_LINES;
+        const activeStart = comp.getTiaActiveStartLine();
 
-        // FIXED: Always read exactly 160x192 pixels from framebuffer
-        // No aspect ratio correction here - that's CSS only
-        // No VBLANK offset - TIA already clips to visible area internally
-        for (let y = 0; y < TIA_HEIGHT; y++) {
-          const srcRowOffset = y * TIA_WIDTH;  // Source: y * 160
-          const dstRowOffset = y * TIA_WIDTH * 4; // Dest: y * 160 * 4
+        // Lock the canvas to an integer number of physical rows per scanline so
+        // the beam/scanline pattern cannot beat against the pixel grid (that
+        // beat made horizontal bands thicken and thin as the action moved).
+        const dpr = Math.min(globalThis.devicePixelRatio || 1, 3);
+        renderer.fitTo(displayHeightRef.current, dpr, presentLines);
 
-          for (let x = 0; x < TIA_WIDTH; x++) {
-            if (x < LEFT_EDGE_MASK_PIXELS) {
-              const maskedIdx = dstRowOffset + x * 4;
-              imgDataArray[maskedIdx] = 0;
-              imgDataArray[maskedIdx + 1] = 0;
-              imgDataArray[maskedIdx + 2] = 0;
-              imgDataArray[maskedIdx + 3] = 255;
-              continue;
-            }
-
-            const rgb = frameBuffer[srcRowOffset + x];
-            const dstIdx = dstRowOffset + x * 4;
-
-            if (isBW) {
-              // Grayscale conversion using standard luminance weights
-              const lum = ((rgb >> 16) * 77 + ((rgb >> 8) & 0xFF) * 150 + (rgb & 0xFF) * 29) >> 8;
-              imgDataArray[dstIdx] = lum;
-              imgDataArray[dstIdx + 1] = lum;
-              imgDataArray[dstIdx + 2] = lum;
-            } else {
-              imgDataArray[dstIdx] = (rgb >> 16) & 0xFF;     // R
-              imgDataArray[dstIdx + 1] = (rgb >> 8) & 0xFF;  // G
-              imgDataArray[dstIdx + 2] = rgb & 0xFF;         // B
-            }
-            imgDataArray[dstIdx + 3] = 255; // Alpha
+        // BW switch: present a luma-derived palette without touching the core.
+        let palette = comp.getTiaPalette();
+        if (config?.colorMode === 'BW') {
+          const gray = grayPaletteRef.current;
+          for (let i = 0; i < 128; i++) {
+            const rgb = palette[i];
+            const lum = (((rgb >> 16) & 0xFF) * 77 + ((rgb >> 8) & 0xFF) * 150 + (rgb & 0xFF) * 29) >> 8;
+            gray[i] = (lum << 16) | (lum << 8) | lum;
           }
+          palette = gray;
         }
 
-        ctx.putImageData(imgData, 0, 0);
+        const intensity = scanlineRef.current; // 0..3
+        renderer.render(raw, w, presentLines, palette, {
+          ...DEFAULT_CRT_OPTIONS,
+          scanline: intensity === 0 ? 0 : 0.18 + intensity * 0.12,
+          showRaw: false,
+          // Anchor the window to where active video actually begins. Games do not
+          // always emit the same vertical-blank length (Pitfall! drops one line
+          // while jumping on the surface), and a hardcoded offset would clip the
+          // first picture line whenever that happens.
+          cropTop: activeStart > 0
+            ? activeStart
+            : (config?.format === 'PAL' ? PAL_CROP_TOP : NTSC_CROP_TOP),
+        }, dt);
       }
 
-      // Continue render loop
       animationId = requestAnimationFrame(renderFrame);
     };
 
-    // Start render loop immediately
     animationId = requestAnimationFrame(renderFrame);
-
     return () => {
-      isRunning = false;
+      running = false;
       cancelAnimationFrame(animationId);
+      renderer.dispose();
     };
-  }, []); // Empty dependencies - loop runs independently forever
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Loop runs independently; size/options are read via refs.
 
   // Separate effect for scanline display update (low frequency)
   useEffect(() => {
@@ -312,41 +324,13 @@ export const TiaBreakout: React.FC<TiaBreakoutProps> = ({
       <div className="absolute top-2 left-3 text-[10px] font-bold text-[#8d6e63] tracking-widest uppercase z-10">VIDEO SYSTEM</div>
       <div className="absolute top-2 right-3 text-[10px] font-bold text-[#8d6e63] tracking-widest uppercase z-10">TIA 1A</div>
 
-      {/* CRT Screen */}
-      {/* FIXED: Canvas is ALWAYS 160x192 internally (TIA native resolution) */}
-      {/* Aspect ratio correction happens ONLY via CSS width/height */}
+      {/* CRT Screen. The canvas backing buffer + CSS size are managed by the
+          CrtRenderer (DPR-aware). Scanlines/phosphor/composite are done in the
+          renderer (WebGL2) in source-line space — NOT via CSS overlays. */}
       <div className="relative bg-black rounded-lg border-4 border-[#111] shadow-[inset_0_0_20px_rgba(0,0,0,1)] overflow-hidden mt-4">
-        <canvas
-          ref={canvasRef}
-          width={TIA_WIDTH}
-          height={TIA_HEIGHT}
-          className="bg-black"
-          style={{
-            imageRendering: 'pixelated',
-            width: `${displayWidth}px`,   // CSS stretches 160 → 256*scale for 4:3
-            height: `${displayHeight}px`  // CSS stretches 192 → 192*scale
-          }}
-        />
+        <canvas ref={canvasRef} className="bg-black block" />
 
-        {/* CRT Scanline Overlay Effect */}
-        {scanlineIntensity > 0 && (
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background: `repeating-linear-gradient(
-                0deg,
-                transparent,
-                transparent 1px,
-                rgba(0, 0, 0, ${getScanlineOpacity()}) 1px,
-                rgba(0, 0, 0, ${getScanlineOpacity()}) 2px
-              )`,
-              backgroundSize: `100% ${scale * 2}px`,
-              mixBlendMode: 'multiply'
-            }}
-          />
-        )}
-
-        {/* CRT Screen Curvature/Glow Effect */}
+        {/* Bezel glow only (cosmetic vignette, independent of the raster). */}
         <div
           className="absolute inset-0 pointer-events-none rounded"
           style={{
@@ -402,7 +386,7 @@ export const TiaBreakout: React.FC<TiaBreakoutProps> = ({
         <span>FMT: <button type="button" className="text-[#888] cursor-pointer hover:text-white" onClick={onToggleFormat}>{tia.config.format}</button></span>
         <span>SCALE: <button type="button" className="text-cyan-500 cursor-pointer hover:text-white" onClick={cycleScale}>{scale}x</button></span>
         <span>SCAN: <button type="button" className={`cursor-pointer hover:text-white ${scanlineIntensity > 0 ? 'text-green-500' : 'text-red-500'}`} onClick={cycleScanlines}>{getScanlineLabel()}</button></span>
-        <span>RES: <span className="tabular-nums">{TIA_WIDTH}×{TIA_HEIGHT}</span></span>
+        <span>GPU: <span className={backend === 'webgl2' ? 'text-green-500' : 'text-yellow-500'}>{backend === 'webgl2' ? 'WEBGL2' : 'CANVAS2D'}</span></span>
         <span className="whitespace-nowrap">LINE: <span className="tabular-nums inline-block w-17.5">{String(displayScanline).padStart(3, ' ')}/{String(totalScanlines).padStart(3, ' ')}</span></span>
       </div>
 

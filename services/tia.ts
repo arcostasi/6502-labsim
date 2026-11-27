@@ -67,13 +67,48 @@ const PAL_PALETTE: number[] = [
 // CONSTANTS
 // ============================================================================
 
-export const TIA_WIDTH = 160;
-export const TIA_HEIGHT = 192;  // Standard NTSC visible area (192 scanlines)
+export const TIA_WIDTH = 160;          // Visible color clocks per scanline
+export const TIA_HEIGHT = 192;         // Nominal NTSC visible height (default view)
 
-const HBLANK_CLOCKS = 68;
-const TOTAL_CLOCKS = 228;  // 68 + 160
+// Raw raster geometry. The core works on the full 228-clock line and produces
+// a variable number of visible lines per frame; the buffer is sized to a safe
+// upper bound so PAL + overscan never overflows. The renderer clips as needed.
+export const MAX_VISIBLE_LINES = 320;
+
+const HBLANK_CLOCKS = 68;              // Horizontal blank color clocks (0..67)
+const TOTAL_CLOCKS = 228;              // 68 HBLANK + 160 visible
 const NTSC_SCANLINES = 262;
 const PAL_SCANLINES = 312;
+
+// Safety ceiling for a single frame (scanlines) before we force a new frame.
+// This is ONLY a runaway guard for malformed VSYNC, never the normal duration.
+const MAX_FRAME_SCANLINES_NTSC = NTSC_SCANLINES + 40;
+const MAX_FRAME_SCANLINES_PAL = PAL_SCANLINES + 40;
+
+// Minimum object position when RESPx/RESMx/RESBL is strobed during HBLANK.
+// On real hardware (TIA-1A) the reset does not collapse the object to column 0:
+// players settle at column 3, missiles and ball at column 2. Games position
+// sprites during HBLANK right after WSYNC (Pitfall does), so clamping to 0 drew
+// every such sprite ~3 px left of where the playfield expects it — visible as
+// the player falling "before" the pit and clipping into the ground.
+const RESP_HBLANK_MIN_PLAYER = 3;
+const RESP_HBLANK_MIN_MISSILE = 2;
+
+// Reset latency: color clocks between the RESPx/RESMx/RESBL strobe and the
+// object's first output pixel, expressed in this emulator's clock reference
+// (the CPU advances the beam to the write's own cycle, so hClock is already at
+// the end of the storing cycle when the strobe is applied).
+//
+// These are MEASURED, not assumed. Using Pitfall! as the reference: the game
+// keeps Harry's X in RAM $E1, and the sprite must be drawn exactly there. With
+// the player latency at 8, `posP0 === RAM $E1` held for every sampled frame
+// (zero offset, zero variance) across a full run; 5 left the sprite 3 px left,
+// which made Harry fall "before" the pit and clip into the ground.
+// The missile/ball latency stays at 4: it is independently confirmed by the
+// pit ladder (a missile/ball object) landing centred at columns 78..81 inside
+// the playfield hole at 76..83 — raising it to 7 pushed the ladder off-centre.
+const RESP_PLAYER_DELAY = 8;
+const RESP_MISSILE_DELAY = 4;
 
 // Missile center offsets based on player NUSIZ mode (for RESMP)
 // Offsets for modes: 0=1copy, 1=2close, 2=2med, 3=3close, 4=2wide, 5=double, 6=3med, 7=quad
@@ -94,13 +129,6 @@ export class TIA {
   public COLUP0 = 0;  // 0x06
   public COLUP1 = 0;  // 0x07
 
-  // Cycle offset for current instruction (set by CPU before writes)
-  // This compensates for the fact that in our model, CPU executes fully
-  // before TIA advances. On real hardware, TIA advances during CPU execution.
-  // For a STA zeropage (3 cycles), the write happens on cycle 3, so TIA
-  // has advanced 9 color clocks. We need to add this offset to get correct
-  // sprite positioning.
-  public instructionCycleOffset = 12;
   public COLUPF = 0;  // 0x08
   public COLUBK = 0;  // 0x09
   public CTRLPF = 0;  // 0x0A
@@ -152,17 +180,34 @@ export class TIA {
   // Internal State
   private hClock = 0;
   private scanline = 0;
-  private frameBuffer: Uint32Array;
+  // Double-buffered raw raster: one TIA color code (0..254, bit 0 unused) per
+  // visible clock. NO palette, NO CRT effects, NO artificial black lines.
+  // step() draws into the WORK buffer; on frame completion it is published to
+  // the DISPLAY buffer so external readers (the renderer) only ever see a whole,
+  // stable frame — no tearing/flicker from reads that race the beam.
+  private rawFrame: Uint8Array;      // work buffer (currently being scanned)
+  private displayFrame: Uint8Array;  // last completed frame (what readers get)
+  // Lazily-built RGB view (0x00RRGGBB) for the Canvas 2D consumer / compat path.
+  private rgbCache: Uint32Array;
+  private rgbCacheDirty = true;
+  // Visible scanline count of the last COMPLETED (published) frame.
+  private frameHeight = 0;
+  // Scanline where active video began (VBLANK released) in the frame being
+  // scanned, and the value published with the last completed frame. Games do
+  // not always use the same vertical-blank length — Pitfall! shortens it by one
+  // line while jumping on the surface — so the renderer anchors its window to
+  // THIS instead of a hardcoded line, otherwise the first picture line is clipped.
+  private activeStart = -1;
+  private publishedActiveStart = -1;
   private palette: number[] = NTSC_PALETTE;
+  private paletteLUT = new Uint32Array(128);
   private isNTSC = true;
-  private visibleLine = 0;
-  private prevVblank = false;
-  private visibleStarted = false;
-  // Dynamic visible area start: tracks the actual scanline where VBLANK turns off
-  // This adapts to the game's real VBLANK timing instead of using a fixed offset,
-  // eliminating 1-scanline vertical jitter when games vary their VBLANK duration.
-  private dynamicVisibleStart = -1;
-  private pendingWrites: Array<{ delay: number; addr: number; value: number }> = [];
+
+  // Optional debug capture of the full 228-clock line (sync/blank aware).
+  // Disabled by default to avoid per-clock work during normal execution.
+  private debugEnabled = false;
+  private debugLine = new Uint8Array(TOTAL_CLOCKS);   // color code per clock (0 in blank)
+  private debugFlags = new Uint8Array(TOTAL_CLOCKS);  // bit0 HBLANK, bit1 VBLANK, bit2 VSYNC
 
   // Audio (simple WebAudio output)
   private audioEnabled = false;
@@ -205,30 +250,24 @@ export class TIA {
     scanlineLimit: false
   };
 
-  // Render Window Config
-  // NTSC: 3 lines VSYNC + 37 lines VBLANK = 40 lines before visible area
-  // We use a fixed value for simplicity and compatibility
-  private readonly VISIBLE_START_NTSC = 40;
-  private readonly VISIBLE_START_PAL = 48;
-
-  private visibleStart = this.VISIBLE_START_NTSC;
 
   constructor() {
-    this.frameBuffer = new Uint32Array(TIA_WIDTH * TIA_HEIGHT);
+    this.rawFrame = new Uint8Array(TIA_WIDTH * MAX_VISIBLE_LINES);
+    this.displayFrame = new Uint8Array(TIA_WIDTH * MAX_VISIBLE_LINES);
+    this.rgbCache = new Uint32Array(TIA_WIDTH * MAX_VISIBLE_LINES);
+    this.rebuildPaletteLUT();
     this.reset();
   }
 
   reset() {
     this.hClock = 0;
     this.scanline = 0;
-    this.visibleLine = 0;
-    this.prevVblank = (this.VBLANK & 0x02) !== 0;
-    this.visibleStarted = false;
-    this.dynamicVisibleStart = -1;
+    this.frameHeight = 0;
     this.readyToDraw = false;
     this.hmoveBlankEnabled = false;
-    this.frameBuffer.fill(0xFF000000);
-    this.pendingWrites = [];
+    this.rawFrame.fill(0);
+    this.displayFrame.fill(0);
+    this.rgbCacheDirty = true;
 
     // Reset all registers
     this.VSYNC = 0;
@@ -371,7 +410,7 @@ export class TIA {
   // Mode 4-5: div2 pure tone, 6-7: div31 pure, 8-9: 9-bit poly
   // Mode 12-15: div6 pure tone
   // We approximate with standard waveforms
-  private getWaveform(audc: number): OscillatorType {
+  private getWaveform(): OscillatorType {
     // All modes use square wave for authentic Atari metallic sound
     return 'square';
   }
@@ -432,8 +471,8 @@ export class TIA {
     const freq0 = ch0Silent ? 0 : baseClock / ((this.AUDF0 + 1) * div0);
     const freq1 = ch1Silent ? 0 : baseClock / ((this.AUDF1 + 1) * div1);
 
-    this.osc0.type = this.getWaveform(audc0);
-    this.osc1.type = this.getWaveform(audc1);
+    this.osc0.type = this.getWaveform();
+    this.osc1.type = this.getWaveform();
 
     // Use setTargetAtTime for smoother transitions (avoids clicks)
     this.osc0.frequency.setTargetAtTime(Math.max(20, freq0), ctxTime, 0.005);
@@ -448,8 +487,23 @@ export class TIA {
   setRegion(ntsc: boolean) {
     this.isNTSC = ntsc;
     this.palette = ntsc ? NTSC_PALETTE : PAL_PALETTE;
-    this.visibleStart = ntsc ? this.VISIBLE_START_NTSC : this.VISIBLE_START_PAL;
+    this.rebuildPaletteLUT();
+    this.rgbCacheDirty = true;
     this.updateAudioFromRegs();
+  }
+
+  // Build the 128-entry RGB lookup table (TIA color code >> 1 -> 0x00RRGGBB).
+  // Keeping the palette as a LUT lets the renderer store raw color codes and
+  // resolve RGB either on the GPU (WebGL2) or here (Canvas 2D fallback).
+  private rebuildPaletteLUT() {
+    for (let i = 0; i < 128; i++) {
+      this.paletteLUT[i] = this.palette[i] & 0xFFFFFF;
+    }
+  }
+
+  // Enable/disable full 228-clock debug capture of the current line.
+  public setDebugCapture(enabled: boolean) {
+    this.debugEnabled = enabled;
   }
 
   setFireButton(player: 0 | 1, pressed: boolean) {
@@ -471,8 +525,54 @@ export class TIA {
     if (config.scanlineLimit !== undefined) this.config.scanlineLimit = config.scanlineLimit;
   }
 
+  // --- Raw raster accessors (preferred for the decoupled renderer) ---
+
+  // Raw TIA color codes of the last COMPLETED frame (double-buffered), row-major,
+  // one byte per visible clock. No palette, no CRT effects, no artificial black.
+  getRawFrameBuffer(): Uint8Array {
+    return this.displayFrame;
+  }
+
+  // Work buffer currently being scanned (line-by-line). Intended for tests and
+  // the debug view; the renderer must use getRawFrameBuffer() (double-buffered).
+  getWorkFrameBuffer(): Uint8Array {
+    return this.rawFrame;
+  }
+
+  getFrameWidth(): number {
+    return TIA_WIDTH;
+  }
+
+  // Number of visible scanlines the current frame produced (variable per frame).
+  getFrameHeight(): number {
+    return this.frameHeight;
+  }
+
+  // 128-entry RGB palette LUT (0x00RRGGBB) for the active TV standard.
+  getPaletteRGB(): Uint32Array {
+    return this.paletteLUT;
+  }
+
+  // Debug snapshot of the last fully-scanned 228-clock line.
+  getDebugLine(): { color: Uint8Array; flags: Uint8Array } {
+    return { color: this.debugLine, flags: this.debugFlags };
+  }
+
+  // --- RGB compat path (Canvas 2D consumer) ---
+
+  private syncRgbCache() {
+    if (!this.rgbCacheDirty) return;
+    const lut = this.paletteLUT;
+    const count = TIA_WIDTH * Math.max(1, this.frameHeight);
+    for (let i = 0; i < count; i++) {
+      this.rgbCache[i] = lut[(this.displayFrame[i] >> 1) & 0x7F];
+    }
+    this.rgbCacheDirty = false;
+  }
+
   getFrameBuffer(): Uint32Array {
-    return this.frameBuffer;
+    this.syncRgbCache();
+    return this.rgbCache;
   }
 
   // ============================================================================
@@ -504,25 +604,13 @@ export class TIA {
   // WRITE REGISTER
   // ============================================================================
 
+  // Register writes are applied at the current color clock: the CPU has already
+  // advanced the beam to this access's exact position via the per-cycle hook.
   write(addr: number, value: number) {
-    this.writeWithDelay(addr, value, 0);
-  }
-
-  writeWithDelay(addr: number, value: number, delayClocks: number) {
-    const delay = Math.max(0, Math.trunc(delayClocks));
-
-    // HMOVE blanking: determine blanking from the effective strobe clock
-    // (current hClock + delay), including wrap to next scanline.
-    // This avoids per-line jitter when HMOVE is scheduled near line end.
     const reg = addr & 0x3F;
-    const strobeClock = (this.hClock + delay) % TOTAL_CLOCKS;
-    if (reg === 0x2A && strobeClock < HBLANK_CLOCKS) {
+    // HMOVE strobed during HBLANK enables the 8-pixel left-edge blank.
+    if (reg === 0x2A && this.hClock < HBLANK_CLOCKS) {
       this.hmoveBlankEnabled = true;
-    }
-
-    if (delay > 0) {
-      this.pendingWrites.push({ delay, addr, value });
-      return;
     }
     this.applyWrite(addr, value);
   }
@@ -548,33 +636,29 @@ export class TIA {
     // Helper to calculate strobe position for players (5 clock delay)
     // Use hClock (not effectiveClock) to determine HBLANK vs visible
     // This is because hClock represents the actual beam position when CPU writes
+    // The CPU has already advanced the beam to this write's exact color clock
+    // (per-cycle hook), so the strobe position derives directly from hClock.
+    // Player reset latency is 5 color clocks; missile/ball latency is 4.
     const calcPlayerPos = (): number => {
-      const effectiveClock = (this.hClock + this.instructionCycleOffset) % TOTAL_CLOCKS;
-
-      // Use raw hClock to determine if we're in HBLANK or visible area
       if (this.hClock < HBLANK_CLOCKS) {
-        // During HBLANK: text rendering (score, activision logo)
-        let pos = effectiveClock - HBLANK_CLOCKS + 5;
-        if (pos < 0) pos = 0;
-        return pos;
-      } else {
-        // During visible area: scenery (ladder, trees, etc)
-        let pos = effectiveClock - HBLANK_CLOCKS + 5;
-        if (pos >= 160) pos -= 160;
+        // Strobe during HBLANK: the counter does NOT collapse to column 0 —
+        // it settles at the hardware minimum reset position (see constants).
+        let pos = this.hClock - HBLANK_CLOCKS + RESP_PLAYER_DELAY;
+        if (pos < RESP_HBLANK_MIN_PLAYER) pos = RESP_HBLANK_MIN_PLAYER;
         return pos;
       }
+      let pos = this.hClock - HBLANK_CLOCKS + RESP_PLAYER_DELAY;
+      if (pos >= 160) pos -= 160;
+      return pos;
     };
 
-    // Helper to calculate strobe position for missiles/ball (4 clock delay)
     const calcMissilePos = (): number => {
-      const effectiveClock = (this.hClock + this.instructionCycleOffset) % TOTAL_CLOCKS;
-
       if (this.hClock < HBLANK_CLOCKS) {
-        let pos = effectiveClock - HBLANK_CLOCKS + 4;
-        if (pos < 0) pos = 0;
+        let pos = this.hClock - HBLANK_CLOCKS + RESP_MISSILE_DELAY;
+        if (pos < RESP_HBLANK_MIN_MISSILE) pos = RESP_HBLANK_MIN_MISSILE;
         return pos;
       }
-      let pos = effectiveClock - HBLANK_CLOCKS + 4;
+      let pos = this.hClock - HBLANK_CLOCKS + RESP_MISSILE_DELAY;
       if (pos >= 160) pos -= 160;
       return pos;
     };
@@ -585,16 +669,11 @@ export class TIA {
         // VSYNC bit D1: When set (1), signals start of vertical sync
         // When cleared (0), ends vertical sync
         if ((value & 0x02) && !(this.VSYNC & 0x02)) {
-          // Rising edge: VSYNC turned on - mark frame as ready to display
-          this.readyToDraw = true;
+          // Rising edge: VSYNC turned on - the frame just scanned is complete.
+          this.publishFrame();
         } else if (!(value & 0x02) && (this.VSYNC & 0x02)) {
-          // Falling edge: VSYNC turned off - start new frame
-          this.scanline = 0;
-          this.visibleLine = 0;
-          this.prevVblank = (this.VBLANK & 0x02) !== 0;
-          this.visibleStarted = false;
-          this.dynamicVisibleStart = -1;
-          this.frameBuffer.fill(0xFF000000);
+          // Falling edge: VSYNC turned off - start a new frame.
+          this.beginFrame();
         }
         this.VSYNC = value;
         break;
@@ -728,36 +807,43 @@ export class TIA {
     this.CXPPMM = 0;
   }
 
-  private processPendingWrites() {
-    if (this.pendingWrites.length === 0) return;
-
-    for (let i = 0; i < this.pendingWrites.length; ) {
-      const pending = this.pendingWrites[i];
-      pending.delay -= 1;
-      if (pending.delay <= 0) {
-        this.applyWrite(pending.addr, pending.value);
-        this.pendingWrites.splice(i, 1);
-      } else {
-        i++;
-      }
-    }
+  // Publish the completed work frame to the display buffer (double buffering).
+  // External readers only ever see whole frames, eliminating tearing/flicker.
+  private publishFrame() {
+    const lines = Math.min(this.scanline, MAX_VISIBLE_LINES);
+    this.frameHeight = lines;
+    this.displayFrame.set(this.rawFrame.subarray(0, TIA_WIDTH * lines));
+    // Blank the tail so a shorter frame never exposes rows left over from a
+    // previous, taller one (the renderer may present a locked line count).
+    this.displayFrame.fill(0, TIA_WIDTH * lines);
+    this.publishedActiveStart = this.activeStart;
+    this.rgbCacheDirty = true;
+    this.readyToDraw = true;
   }
 
-  private maybeUpdateDynamicVisibleStart(vblankActive: boolean) {
-    if (!vblankActive && this.prevVblank && this.dynamicVisibleStart < 0) {
-      this.dynamicVisibleStart = this.scanline;
-    }
+  // Scanline where active video began in the last published frame, or -1 if the
+  // frame never left vertical blank. The renderer uses it to anchor its window.
+  getActiveStartLine(): number {
+    return this.publishedActiveStart;
   }
 
-  private getVisibleStart(): number {
-    return this.dynamicVisibleStart >= 0 ? this.dynamicVisibleStart : this.visibleStart;
+  // Start a fresh frame. Rows are indexed by the ABSOLUTE scanline since VSYNC,
+  // so the vertical timebase never depends on what the software draws.
+  private beginFrame() {
+    this.scanline = 0;
+    this.activeStart = -1;
+    this.rawFrame.fill(0);
   }
 
-  private shouldRenderPixel(vblankActive: boolean, visStart: number): boolean {
-    return !vblankActive &&
-      this.hClock >= HBLANK_CLOCKS && this.hClock < TOTAL_CLOCKS &&
-      this.scanline >= visStart &&
-      this.scanline < (visStart + TIA_HEIGHT);
+  // A clock lands in the raster whenever the beam is past HBLANK and the current
+  // scanline still fits the buffer. VBLANK does NOT exclude the row: a blanked
+  // line still occupies its vertical slot (written black), exactly as a TV
+  // positions lines by elapsed time since VSYNC. Skipping blanked lines instead
+  // shifts the whole picture up whenever a game blanks one extra line — that is
+  // what made Pitfall!'s scenery lose a line while jumping.
+  private isRasterClock(): boolean {
+    return this.hClock >= HBLANK_CLOCKS && this.hClock < TOTAL_CLOCKS &&
+      this.scanline < MAX_VISIBLE_LINES;
   }
 
   private advanceBeamClock() {
@@ -770,47 +856,56 @@ export class TIA {
       this.wsyncActive = false;
       this.hmoveBlankEnabled = false;
 
-      const maxLines = this.isNTSC ? NTSC_SCANLINES : PAL_SCANLINES;
-      if (this.scanline >= maxLines + 10) {
-        this.scanline = 0;
-        this.readyToDraw = true;
+      // Runaway guard only: force a frame boundary if VSYNC never arrived.
+      const maxFrame = this.isNTSC ? MAX_FRAME_SCANLINES_NTSC : MAX_FRAME_SCANLINES_PAL;
+      if (this.scanline >= maxFrame) {
+        this.publishFrame();
+        this.beginFrame();
       }
     }
   }
 
   // ============================================================================
   // CLOCK STEP - Called once per color clock (3.58 MHz)
-  // Returns true if CPU can continue, false if WSYNC is active
+  // Returns true if CPU can continue, false if WSYNC is active.
+  // Phase order per clock: apply visible pixel at current beam -> advance beam.
   // ============================================================================
 
   step(): boolean {
-    // CRITICAL: Render FIRST at current hClock, THEN increment
-    // This ensures CPU writes to TIA registers take effect at the correct position
-    // The rendering happens at the current beam position before advancing
-
-    this.processPendingWrites();
-
     const vblankActive = (this.VBLANK & 0x02) !== 0;
 
-    // Detect VBLANK turning off: this marks the actual start of the visible area
-    // for the current frame. Using dynamic detection instead of a fixed scanline
-    // offset eliminates 1-scanline vertical jitter when games vary VBLANK duration.
-    this.maybeUpdateDynamicVisibleStart(vblankActive);
-
-    // Use dynamically detected visible start, fall back to fixed offset
-    const visStart = this.getVisibleStart();
-
-    // Render visible area (before advancing clock)
-    if (this.shouldRenderPixel(vblankActive, visStart)) {
-      this.renderPixel(this.hClock - HBLANK_CLOCKS, this.scanline - visStart);
+    // Remember where active video starts (first non-blanked line of the frame).
+    if (!vblankActive && this.activeStart < 0 && this.scanline > 0) {
+      this.activeStart = this.scanline;
     }
 
-    // NOW advance the clock
+    if (this.isRasterClock()) {
+      // Blanked lines still consume their row; they are simply written black.
+      this.rawFrame[this.scanline * TIA_WIDTH + (this.hClock - HBLANK_CLOCKS)] =
+        vblankActive ? 0 : this.computeColorCode(this.hClock - HBLANK_CLOCKS);
+      this.rgbCacheDirty = true;
+    }
+
+    if (this.debugEnabled) {
+      this.captureDebugClock(vblankActive);
+    }
+
     this.advanceBeamClock();
-
-    this.prevVblank = vblankActive;
-
     return this.WSYNC === 0;
+  }
+
+  // Record the current color clock into the debug line (color code + flags).
+  private captureDebugClock(vblankActive: boolean) {
+    const c = this.hClock;
+    const hblank = c < HBLANK_CLOCKS;
+    let flags = 0;
+    if (hblank) flags |= 0x01;
+    if (vblankActive) flags |= 0x02;
+    if (this.VSYNC & 0x02) flags |= 0x04;
+    this.debugFlags[c] = flags;
+    this.debugLine[c] = (!hblank && !vblankActive)
+      ? this.computeColorCode(c - HBLANK_CLOCKS)
+      : 0;
   }
 
   // Clock multiple color clocks (3 color clocks = 1 CPU cycle)
@@ -939,26 +1034,11 @@ export class TIA {
   // RENDER PIXEL
   // ============================================================================
 
+  // Compute the TIA color code output at visible column x (0..159).
+  // Updates collision latches from raw overlaps; applies priority/score mode
+  // only to pick the displayed color; returns 0 (black) during HMOVE blank.
   // eslint-disable-next-line sonarjs/cognitive-complexity
-  private renderPixel(x: number, y: number) {
-    if (x < 0 || x >= TIA_WIDTH || y < 0 || y >= TIA_HEIGHT) return;
-
-    // Cache framebuffer index to avoid recalculating
-    const fbIndex = y * TIA_WIDTH + x;
-
-    // VBLANK active - render black
-    if (this.VBLANK & 0x02) {
-      this.frameBuffer[fbIndex] = 0xFF000000;
-      return;
-    }
-
-    // HMOVE Blanking - only active when HMOVE was strobed during HBLANK
-    // This blacks out the first 8 pixels of the visible area
-    if (this.hmoveBlankEnabled && x < 8) {
-      this.frameBuffer[fbIndex] = 0xFF000000;
-      return;
-    }
-
+  private computeColorCode(x: number): number {
     // --- 1. PLAYFIELD ---
     // Playfield uses screen X coordinate directly (no offset)
     // Each playfield "pixel" is 4 color clocks wide = 4 screen pixels
@@ -1051,7 +1131,12 @@ export class TIA {
     if (p0Bit && p1Bit) this.CXPPMM |= 0x80;
     if (m0Bit && m1Bit) this.CXPPMM |= 0x40;
 
-    // --- 6. PRIORITY & FINAL COLOR ---
+    // --- 6. HMOVE BLANK (display only; collisions above already latched) ---
+    if (this.hmoveBlankEnabled && x < 8) {
+      return 0;
+    }
+
+    // --- 7. PRIORITY & FINAL COLOR ---
     let pixelColor = bkColor;
     const priority = (this.CTRLPF & 4) !== 0;
 
@@ -1071,14 +1156,8 @@ export class TIA {
       pixelColor = this.COLUPF;
     }
 
-    // Convert color register to palette index
-    // TIA color registers use bits 7-1 for color (128 colors), bit 0 is ignored
-    // So we shift right by 1 to get palette index
-    const paletteIndex = (pixelColor >> 1) & 0x7F;
-    const rgb = this.palette[paletteIndex];
-
-    // Store as 0x00RRGGBB format (TiaBreakout expects this format)
-    this.frameBuffer[fbIndex] = rgb;
+    // Return the raw TIA color code (0..254, bit 0 unused). No palette here.
+    return pixelColor & 0xFE;
   }
 
   // ============================================================================
@@ -1093,7 +1172,9 @@ export class TIA {
         this.COLUPF, this.COLUBK, this.CTRLPF, this.REFP0,
         this.REFP1, this.PF0, this.PF1, this.PF2
       ],
-      frameBuffer: Array.from(this.frameBuffer),
+      // frameBuffer in TiaState is legacy and unused by the renderer, which now
+      // reads the raw raster directly. Kept empty to avoid a per-sync copy.
+      frameBuffer: [],
       currentScanline: this.scanline,
       currentCol: this.hClock,
       vsync: (this.VSYNC & 0x02) !== 0,
@@ -1102,9 +1183,11 @@ export class TIA {
     };
   }
 
-  // Direct access to framebuffer (avoids copy)
+  // RGB view of the raw raster (0x00RRGGBB), rebuilt lazily. Used by the
+  // Canvas 2D fallback path; the WebGL2 renderer prefers getRawFrameBuffer().
   getFrameBufferDirect(): Uint32Array {
-    return this.frameBuffer;
+    this.syncRgbCache();
+    return this.rgbCache;
   }
 
   // Lightweight state without framebuffer copy

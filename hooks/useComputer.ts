@@ -41,93 +41,6 @@ export interface UseComputerReturn {
   clearAciaTxBuffer: () => void;
 }
 
-const DEFAULT_PROGRAM = `
-; Ben Eater "Hello World"
-; 6522 VIA Mapped to $6000
-; Port B ($6000) = Data
-; Port A ($6001) = Control (E=Bit0, RW=Bit1, RS=Bit2)
-
-.ORG $8000
-
-RESET:
-  LDX #$FF
-  TXS         ; Init Stack
-
-  LDA #$FF
-  STA $6002   ; Set DDRB (Data) to output
-  STA $6003   ; Set DDRA (Control) to output
-
-  ; Init LCD (Function Set: 8-bit, 2-line, 5x8)
-  LDA #%00111000
-  JSR LCD_INST
-
-  ; Display On/Off Control (Display On, Cursor On, Blink Off)
-  LDA #%00001110
-  JSR LCD_INST
-
-  ; Entry Mode Set (Increment, No Shift)
-  LDA #%00000110
-  JSR LCD_INST
-
-  ; Clear Display
-  LDA #%00000001
-  JSR LCD_INST
-
-  ; Print Characters
-  LDA #"H"
-  JSR LCD_CHAR
-  LDA #"E"
-  JSR LCD_CHAR
-  LDA #"L"
-  JSR LCD_CHAR
-  LDA #"L"
-  JSR LCD_CHAR
-  LDA #"O"
-  JSR LCD_CHAR
-  LDA #" "
-  JSR LCD_CHAR
-  LDA #"W"
-  JSR LCD_CHAR
-  LDA #"O"
-  JSR LCD_CHAR
-  LDA #"R"
-  JSR LCD_CHAR
-  LDA #"L"
-  JSR LCD_CHAR
-  LDA #"D"
-  JSR LCD_CHAR
-
-LOOP:
-  JMP LOOP
-
-LCD_INST:
-  JSR CHECK_BUSY
-  STA $6000  ; Put instruction on Port B
-  LDA #0     ; RS=0, RW=0, E=0
-  STA $6001
-  LDA #1     ; E=1 (Enable High)
-  STA $6001
-  LDA #0     ; E=0 (Enable Low - Latch)
-  STA $6001
-  RTS
-
-LCD_CHAR:
-  JSR CHECK_BUSY
-  STA $6000  ; Put char on Port B
-  LDA #%00000100 ; RS=1, RW=0, E=0
-  STA $6001
-  LDA #%00000101 ; E=1
-  STA $6001
-  LDA #%00000100 ; E=0
-  STA $6001
-  RTS
-
-CHECK_BUSY:
-  ; Simplified: Just return.
-  ; Real HW would check Busy Flag, but for sim we assume instant.
-  RTS
-`;
-
 export function useComputer(): UseComputerReturn {
   const compRef = useRef<Computer>(new Computer());
   const [state, setState] = useState<ComputerState | null>(null);
@@ -336,61 +249,53 @@ export function useComputer(): UseComputerReturn {
     let targetCycles = 0;  // Total cycles we should have executed since startTime
     let executedCycles = 0; // Total cycles actually executed since startTime
     let lastSyncTime = 0;  // Last time we synced React state
-    let lastFrameTime = performance.now();
-    let frameAccumulator = 0;
     const SYNC_INTERVAL_MS = 100; // Sync React state every 100ms (TIA renders independently)
 
-    // Frame-based execution for Atari 2600 mode
-    // Uses readyToDraw flag from TIA VSYNC for frame-accurate emulation
-    // This eliminates timing stutters by running until frame is complete
-    const executeAtariFrame = () => {
+    // Cycle-accurate real-time execution for Atari 2600 mode.
+    //
+    // The machine advances by WALL-CLOCK time at the exact CPU clock
+    // (1.193182 MHz NTSC / 1.182298 MHz PAL), decoupled from the monitor
+    // refresh: each rAF tick runs however many cycles fit the elapsed time.
+    // The TIA framebuffer is presented independently by the CRT renderer, so
+    // this loop never ties one Atari frame to one requestAnimationFrame.
+    const NTSC_CPU_HZ = 1193182;
+    const PAL_CPU_HZ = 1182298;
+
+    const executeAtariRealtime = () => {
       if (!isRunning) return;
 
       const now = performance.now();
       const config = compRef.current.getTiaConfig();
-      const frameDuration = config?.format === 'PAL' ? (1000 / 50) : (1000 / 59.94);
+      const hz = config?.format === 'PAL' ? PAL_CPU_HZ : NTSC_CPU_HZ;
 
-      // Frame pacing to avoid running faster than real hardware on high-refresh displays
-      // Accumulate elapsed time and run 0..N frames to catch up
-      const delta = now - lastFrameTime;
-      lastFrameTime = now;
-      frameAccumulator += delta;
+      const target = Math.floor(((now - startTime) * hz) / 1000);
+      let toRun = target - executedCycles;
 
-      const maxFramesPerTick = 2;
-      let framesToRun = Math.floor(frameAccumulator / frameDuration);
-      if (framesToRun > maxFramesPerTick) framesToRun = maxFramesPerTick;
-
-      for (let f = 0; f < framesToRun; f++) {
-        // Safety limit to prevent infinite loops
-        const MAX_CYCLES_PER_FRAME = 40000;
-        let cycles = 0;
-
-        // Run until TIA signals frame is ready or we hit safety limit
-        while (!compRef.current.isTiaReadyToDraw() && cycles < MAX_CYCLES_PER_FRAME) {
-          if (compRef.current.isTiaWsyncActive()) {
-            compRef.current.clockTiaOnly();
-            cycles++;
-          } else {
-            compRef.current.clock();
-            cycles++;
-          }
-        }
-
-        if (compRef.current.isTiaReadyToDraw()) {
-          compRef.current.clearTiaReadyToDraw();
-          executedCycles += cycles;
-        }
-
-        frameAccumulator -= frameDuration;
+      // Clamp catch-up to ~2 frames so a stall never triggers a runaway burst.
+      const maxCatchUp = Math.ceil(hz / 25);
+      if (toRun > maxCatchUp) {
+        executedCycles = target - maxCatchUp;
+        toRun = maxCatchUp;
       }
 
-      // Sync React state at reduced frequency
+      if (toRun > 0) {
+        const startCycles = compRef.current.getCycles();
+        const goal = startCycles + toRun;
+        // Guard bounds the loop even if getCycles is reset mid-run.
+        let guard = toRun + 2048;
+        while (compRef.current.getCycles() < goal && guard-- > 0) {
+          compRef.current.clock(); // handles WSYNC holds internally
+        }
+        executedCycles += compRef.current.getCycles() - startCycles;
+      }
+
+      // Sync React state at reduced frequency (registers/among panels).
       if (now - lastSyncTime > SYNC_INTERVAL_MS) {
         syncState();
         lastSyncTime = now;
       }
 
-      frameId = requestAnimationFrame(executeAtariFrame);
+      frameId = requestAnimationFrame(executeAtariRealtime);
     };
 
     // Precision loop for high-speed modes using both rAF and setInterval
@@ -422,7 +327,7 @@ export function useComputer(): UseComputerReturn {
     };
 
     // Low speed loop with simple timing
-    const executeLowSpeedLoop = (time: number) => {
+    const executeLowSpeedLoop = () => {
       if (!isRunning || clockSpeed === ClockSpeed.MANUAL) return;
 
       const now = performance.now();
@@ -449,9 +354,8 @@ export function useComputer(): UseComputerReturn {
       executedCycles = 0;
 
       if (clockSpeed === ClockSpeed.ATARI_2600) {
-        // Use frame-based execution for Atari 2600 mode
-        // Only requestAnimationFrame - no backup interval to avoid execution conflicts
-        frameId = requestAnimationFrame(executeAtariFrame);
+        // Cycle-accurate real-time loop; the renderer presents frames on its own.
+        frameId = requestAnimationFrame(executeAtariRealtime);
       } else if (clockSpeed >= ClockSpeed.MHZ1) {
         // High speed mode: use both rAF and interval for precision
         frameId = requestAnimationFrame(executePrecisionLoop);

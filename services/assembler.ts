@@ -14,13 +14,6 @@ type AddressingMode =
   | 'implied' | 'accumulator' | 'immediate' | 'zeropage' | 'zeropage_x' | 'zeropage_y'
   | 'absolute' | 'absolute_x' | 'absolute_y' | 'indirect' | 'indirect_x' | 'indirect_y' | 'relative';
 
-interface Instruction {
-  mnemonic: string;
-  opcode: number;
-  mode: AddressingMode;
-  length: number;
-}
-
 // Opcode Map (Partial for brevity, covers Ben Eater usage)
 const OPCODES: Record<string, Record<string, number>> = {
   'ADC': { 'immediate': 0x69, 'zeropage': 0x65, 'zeropage_x': 0x75, 'absolute': 0x6D, 'absolute_x': 0x7D, 'absolute_y': 0x79, 'indirect_x': 0x61, 'indirect_y': 0x71 },
@@ -88,7 +81,7 @@ export interface AssembledOutput {
   error?: string;
 }
 
-const parseOperand = (op: string, labels: Record<string, number>, pc: number): { value: number, mode: AddressingMode } | null => {
+const parseOperand = (op: string, labels: Record<string, number>): { value: number, mode: AddressingMode } | null => {
   op = op.trim();
   let mode: AddressingMode = 'absolute'; // Default
   let valStr = op;
@@ -403,7 +396,7 @@ export const assemble = (source: string): AssembledOutput => {
       const ops = OPCODES[mnemonic];
 
       if (operandStr) {
-        const parsed = parseOperand(operandStr, labels, pc);
+        const parsed = parseOperand(operandStr, labels);
         if (!parsed) throw new Error(`Invalid operand: ${operandStr}`);
 
         let { value, mode } = parsed;
