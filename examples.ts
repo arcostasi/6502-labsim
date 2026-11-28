@@ -9,6 +9,7 @@ import lcdMarquee from './examples/asm/lcd-marquee.asm?raw';
 import ledCounter from './examples/asm/led-counter.asm?raw';
 import ledBlink from './examples/asm/led-blink.asm?raw';
 import ledScanner from './examples/asm/led-scanner.asm?raw';
+import viaTimerIrq from './examples/asm/via-timer-irq.asm?raw';
 import serialHello from './examples/asm/serial-hello.asm?raw';
 import serialEcho from './examples/asm/serial-echo.asm?raw';
 import serialAdder from './examples/asm/serial-adder.asm?raw';
@@ -119,6 +120,15 @@ export const CODE_EXAMPLES: CodeExample[] = [
     description: "One light sweeps back and forth across Port B with ASL and LSR, like KITT's scanner.",
     code: src(ledScanner),
     file: 'led-scanner.asm',
+    clockSpeed: ClockSpeed.MHZ1,
+  },
+  {
+    id: 'via-timer-irq',
+    name: 'Timer interrupts',
+    group: 'LEDs · 6522 VIA Port B',
+    description: "Timer 1 runs free and interrupts 20 times a second; the IRQ handler counts seconds in binary on Port B. CA1 · IRQ clears the count, NMI pauses it.",
+    code: src(viaTimerIrq),
+    file: 'via-timer-irq.asm',
     clockSpeed: ClockSpeed.MHZ1,
   },
 

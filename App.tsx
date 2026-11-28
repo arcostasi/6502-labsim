@@ -49,6 +49,10 @@ const App: React.FC = () => {
     sendSerialChar,
     clearAciaTxBuffer,
     audioEnabled,
+    breakpoints,
+    toggleBreakpoint,
+    setViaCA1,
+    triggerNmi,
   } = useComputer();
 
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
@@ -212,6 +216,17 @@ const App: React.FC = () => {
     if (edited && !window.confirm('Replace the code in the editor with a blank program?')) return;
     loadExample(BLANK_EXAMPLE_ID);
   };
+
+  // Stable handlers for the memoised TIA panel (inline lambdas would make it
+  // re-render on every state sync).
+  const colorMode = state?.tia.config.colorMode;
+  const difficulty0 = state?.tia.config.difficulty0;
+  const difficulty1 = state?.tia.config.difficulty1;
+  const onToggleColor = useCallback(() => handleConsoleInput('COLOR', colorMode !== 'COLOR'), [handleConsoleInput, colorMode]);
+  const onToggleDiff0 = useCallback(() => handleConsoleInput('DIFF0', difficulty0 !== 'A'), [handleConsoleInput, difficulty0]);
+  const onToggleDiff1 = useCallback(() => handleConsoleInput('DIFF1', difficulty1 !== 'A'), [handleConsoleInput, difficulty1]);
+  const onConsoleReset = useCallback((p: boolean) => handleConsoleInput('RESET', p), [handleConsoleInput]);
+  const onConsoleSelect = useCallback((p: boolean) => handleConsoleInput('SELECT', p), [handleConsoleInput]);
 
   let activeLine = -1;
   if (state && lineMapping[state.cpu.pc] !== undefined && !loadedRomName) {
@@ -397,6 +412,8 @@ const App: React.FC = () => {
             activeLine={activeLine}
             readOnly={busy}
             whitespace={whitespace}
+            breakpoints={loadedRomName ? undefined : breakpoints}
+            onToggleBreakpoint={loadedRomName ? undefined : toggleBreakpoint}
           />
           {loadedRomName && (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0b0d10]/85 backdrop-blur-sm">
@@ -565,12 +582,12 @@ const App: React.FC = () => {
                       tia={state.tia}
                       computerRef={computerRef}
                       onToggleFormat={toggleTiaFormat}
-                      onToggleColor={() => handleConsoleInput('COLOR', state.tia.config.colorMode !== 'COLOR')}
-                      onToggleDiff0={() => handleConsoleInput('DIFF0', state.tia.config.difficulty0 !== 'A')}
-                      onToggleDiff1={() => handleConsoleInput('DIFF1', state.tia.config.difficulty1 !== 'A')}
+                      onToggleColor={onToggleColor}
+                      onToggleDiff0={onToggleDiff0}
+                      onToggleDiff1={onToggleDiff1}
                       onToggleScanlineLimit={toggleTiaScanlineLimit}
-                      onReset={(p) => handleConsoleInput('RESET', p)}
-                      onSelect={(p) => handleConsoleInput('SELECT', p)}
+                      onReset={onConsoleReset}
+                      onSelect={onConsoleSelect}
                       onPower={handleRun}
                       isPowered={isRunning && !!loadedRomName}
                       onJoystick={handleJoystick}
@@ -607,6 +624,12 @@ const App: React.FC = () => {
                       portB={state.via.portB}
                       ddrA={state.via.ddrA}
                       ddrB={state.via.ddrB}
+                      t1={state.via.t1}
+                      ifr={state.via.ifr}
+                      ier={state.via.ier}
+                      irq={state.via.irq}
+                      onCA1={setViaCA1}
+                      onNmi={triggerNmi}
                     />
 
                     <AciaBreakout

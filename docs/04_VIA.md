@@ -36,7 +36,9 @@ The VIA has 16 internal registers, typically addressed offsets `$00` to `$0F`.
 
 **T1 Operations**:
 *   Write `T1L-L`: Loads low latch.
-*   Write `T1L-H`: Loads high latch, transfers low latch to low counter, **clears T1 interrupt**, and **starts counting**.
+*   Write `T1C-H` (`$05`): Loads the high latch, transfers both latches to the counter, **clears the T1 interrupt**, and **starts counting**.
+*   Write `T1L-H` (`$07`): Loads the high latch only and **clears the T1 interrupt** (the counter keeps running).
+*   In free-running mode the interrupt repeats every latch + 2 cycles.
 *   Read `T1C-L`: Reads low counter, **clears T1 interrupt bit** (in IFR).
 
 ### Timer 2 (T2)

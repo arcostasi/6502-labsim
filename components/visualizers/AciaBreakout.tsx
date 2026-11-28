@@ -1,5 +1,5 @@
 
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { Chip } from '../Chip';
 import { Led } from '../ui/Led';
 import { AciaState } from '../../types';
@@ -14,27 +14,31 @@ interface AciaBreakoutProps {
 
 type TabType = 'registers' | 'terminal';
 
+/**
+ * Serial output as a glass terminal shows it: CR starts a new line, LF is
+ * ignored, BS / DEL erase the previous character of the line (so a program
+ * echoing a backspace really deletes it instead of printing a control code).
+ */
+export function terminalText(codes: readonly number[]): string {
+  const out: string[] = [];
+  for (const code of codes) {
+    if (code === 13) out.push('\n');
+    else if (code === 8 || code === 127) {
+      if (out.length > 0 && out.at(-1) !== '\n') out.pop();
+    } else if (code >= 32 && code <= 126) out.push(String.fromCharCode(code));
+  }
+  return out.join('');
+}
+
 export const AciaBreakout: React.FC<AciaBreakoutProps> = ({ acia, onSendChar, onClearTerminal }) => {
   const terminalRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [inputValue, setInputValue] = useState('');
-  const [terminalContent, setTerminalContent] = useState<string>('');
   const [activeTab, setActiveTab] = useState<TabType>('terminal');
 
-  // Convert TX buffer to displayable text
-  useEffect(() => {
-    const text = acia.txBuffer
-      .map(code => {
-        if (code === 13) return '\n';
-        if (code === 10) return '';
-        if (code === 8) return '\b';
-        if (code === 127) return '\b';
-        if (code >= 32 && code <= 126) return String.fromCodePoint(code);
-        return '';
-      })
-      .join('');
-    setTerminalContent(text);
-  }, [acia.txBuffer]);
+  // The ACIA hands over the same array until new output arrives, so the
+  // text is only rebuilt when there is something new to show.
+  const terminalContent = useMemo(() => terminalText(acia.txBuffer), [acia.txBuffer]);
 
   // Auto-scroll terminal
   useEffect(() => {
@@ -215,7 +219,7 @@ export const AciaBreakout: React.FC<AciaBreakoutProps> = ({ acia, onSendChar, on
               <span>Output @ $5000</span>
             </div>
             <button
-              onClick={() => { onClearTerminal(); setTerminalContent(''); }}
+              onClick={onClearTerminal}
               className="p-1 hover:bg-white/10 rounded text-neutral-500 hover:text-red-400 transition-colors"
               title="Clear"
             >

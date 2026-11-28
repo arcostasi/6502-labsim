@@ -38,7 +38,7 @@ const Potentiometer: React.FC<{ value: number, onChange: (val: number) => void, 
     );
 };
 
-export const LcdDisplay: React.FC<LcdDisplayProps> = ({ lines }) => {
+const LcdDisplayBase: React.FC<LcdDisplayProps> = ({ lines }) => {
   const [backlight, setBacklight] = useState(90); // 0-100
   const [contrast, setContrast] = useState(85);   // 0-100
 
@@ -159,3 +159,6 @@ export const LcdDisplay: React.FC<LcdDisplayProps> = ({ lines }) => {
     </div>
   );
 };
+
+// Memoised: re-rendered only when the text on the display changes.
+export const LcdDisplay = React.memo(LcdDisplayBase);

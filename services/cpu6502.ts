@@ -1,41 +1,29 @@
 
 import { CpuRegisters } from '../types';
 
-// Simple Opcode Name Lookup for Visualization
-export const OPCODE_NAMES: Record<number, string> = {
-  0xA9: "LDA #", 0xA5: "LDA zp", 0xAD: "LDA abs", 0xBD: "LDA abs,X", 0xB9: "LDA abs,Y",
-  0xA1: "LDA (zp,X)", 0xB1: "LDA (zp),Y",
-  0xA2: "LDX #", 0xA6: "LDX zp", 0xAE: "LDX abs", 0xB6: "LDX zp,Y", 0xBE: "LDX abs,Y",
-  0xA0: "LDY #", 0xA4: "LDY zp", 0xAC: "LDY abs", 0xB4: "LDY zp,X", 0xBC: "LDY abs,X",
-  0x85: "STA zp", 0x8D: "STA abs", 0x9D: "STA abs,X", 0x99: "STA abs,Y",
-  0x81: "STA (zp,X)", 0x91: "STA (zp),Y", 0x95: "STA zp,X",
-  0x86: "STX zp", 0x8E: "STX abs", 0x96: "STX zp,Y",
-  0x84: "STY zp", 0x8C: "STY abs", 0x94: "STY zp,X",
-  0x4C: "JMP abs", 0x6C: "JMP ind",
-  0x20: "JSR abs", 0x60: "RTS", 0x40: "RTI",
-  0xD0: "BNE", 0xF0: "BEQ", 0x10: "BPL", 0x30: "BMI", 0x90: "BCC", 0xB0: "BCS",
-  0x50: "BVC", 0x70: "BVS",
-  0xE8: "INX", 0xC8: "INY", 0xCA: "DEX", 0x88: "DEY",
-  0xE6: "INC zp", 0xEE: "INC abs", 0xF6: "INC zp,X", 0xFE: "INC abs,X",
-  0xC6: "DEC zp", 0xCE: "DEC abs", 0xD6: "DEC zp,X", 0xDE: "DEC abs,X",
-  0xA8: "TAY", 0xAA: "TAX", 0x98: "TYA", 0x8A: "TXA", 0x9A: "TXS", 0xBA: "TSX",
-  0x48: "PHA", 0x68: "PLA", 0x08: "PHP", 0x28: "PLP",
-  0x18: "CLC", 0x38: "SEC", 0x58: "CLI", 0x78: "SEI", 0xB8: "CLV", 0xD8: "CLD", 0xF8: "SED",
-  0x09: "ORA #", 0x05: "ORA zp", 0x0D: "ORA abs",
-  0x29: "AND #", 0x25: "AND zp", 0x2D: "AND abs",
-  0x49: "EOR #", 0x45: "EOR zp", 0x4D: "EOR abs",
-  0x69: "ADC #", 0x65: "ADC zp", 0x6D: "ADC abs",
-  0xE9: "SBC #", 0xE5: "SBC zp", 0xED: "SBC abs",
-  0xC9: "CMP #", 0xC5: "CMP zp", 0xCD: "CMP abs",
-  0xE0: "CPX #", 0xE4: "CPX zp", 0xEC: "CPX abs",
-  0xC0: "CPY #", 0xC4: "CPY zp", 0xCC: "CPY abs",
-  0x0A: "ASL A", 0x06: "ASL zp", 0x0E: "ASL abs",
-  0x4A: "LSR A", 0x46: "LSR zp", 0x4E: "LSR abs",
-  0x2A: "ROL A", 0x26: "ROL zp", 0x2E: "ROL abs",
-  0x6A: "ROR A", 0x66: "ROR zp", 0x6E: "ROR abs",
-  0x24: "BIT zp", 0x2C: "BIT abs",
-  0xEA: "NOP", 0x00: "BRK"
-};
+// Mnemonic + addressing mode of every NMOS 6502 opcode (documented and
+// undocumented), shown by the CPU panel. Built once; indexing an array is
+// cheaper than building a string on every instruction.
+// prettier-ignore
+const OPCODE_ROWS: readonly string[][] = [
+  ['BRK','ORA (zp,X)','JAM','SLO (zp,X)','NOP zp','ORA zp','ASL zp','SLO zp','PHP','ORA #','ASL A','ANC #','NOP abs','ORA abs','ASL abs','SLO abs'],
+  ['BPL','ORA (zp),Y','JAM','SLO (zp),Y','NOP zp,X','ORA zp,X','ASL zp,X','SLO zp,X','CLC','ORA abs,Y','NOP','SLO abs,Y','NOP abs,X','ORA abs,X','ASL abs,X','SLO abs,X'],
+  ['JSR abs','AND (zp,X)','JAM','RLA (zp,X)','BIT zp','AND zp','ROL zp','RLA zp','PLP','AND #','ROL A','ANC #','BIT abs','AND abs','ROL abs','RLA abs'],
+  ['BMI','AND (zp),Y','JAM','RLA (zp),Y','NOP zp,X','AND zp,X','ROL zp,X','RLA zp,X','SEC','AND abs,Y','NOP','RLA abs,Y','NOP abs,X','AND abs,X','ROL abs,X','RLA abs,X'],
+  ['RTI','EOR (zp,X)','JAM','SRE (zp,X)','NOP zp','EOR zp','LSR zp','SRE zp','PHA','EOR #','LSR A','ALR #','JMP abs','EOR abs','LSR abs','SRE abs'],
+  ['BVC','EOR (zp),Y','JAM','SRE (zp),Y','NOP zp,X','EOR zp,X','LSR zp,X','SRE zp,X','CLI','EOR abs,Y','NOP','SRE abs,Y','NOP abs,X','EOR abs,X','LSR abs,X','SRE abs,X'],
+  ['RTS','ADC (zp,X)','JAM','RRA (zp,X)','NOP zp','ADC zp','ROR zp','RRA zp','PLA','ADC #','ROR A','ARR #','JMP ind','ADC abs','ROR abs','RRA abs'],
+  ['BVS','ADC (zp),Y','JAM','RRA (zp),Y','NOP zp,X','ADC zp,X','ROR zp,X','RRA zp,X','SEI','ADC abs,Y','NOP','RRA abs,Y','NOP abs,X','ADC abs,X','ROR abs,X','RRA abs,X'],
+  ['NOP #','STA (zp,X)','NOP #','SAX (zp,X)','STY zp','STA zp','STX zp','SAX zp','DEY','NOP #','TXA','ANE #','STY abs','STA abs','STX abs','SAX abs'],
+  ['BCC','STA (zp),Y','JAM','SHA (zp),Y','STY zp,X','STA zp,X','STX zp,Y','SAX zp,Y','TYA','STA abs,Y','TXS','TAS abs,Y','SHY abs,X','STA abs,X','SHX abs,Y','SHA abs,Y'],
+  ['LDY #','LDA (zp,X)','LDX #','LAX (zp,X)','LDY zp','LDA zp','LDX zp','LAX zp','TAY','LDA #','TAX','LXA #','LDY abs','LDA abs','LDX abs','LAX abs'],
+  ['BCS','LDA (zp),Y','JAM','LAX (zp),Y','LDY zp,X','LDA zp,X','LDX zp,Y','LAX zp,Y','CLV','LDA abs,Y','TSX','LAS abs,Y','LDY abs,X','LDA abs,X','LDX abs,Y','LAX abs,Y'],
+  ['CPY #','CMP (zp,X)','NOP #','DCP (zp,X)','CPY zp','CMP zp','DEC zp','DCP zp','INY','CMP #','DEX','SBX #','CPY abs','CMP abs','DEC abs','DCP abs'],
+  ['BNE','CMP (zp),Y','JAM','DCP (zp),Y','NOP zp,X','CMP zp,X','DEC zp,X','DCP zp,X','CLD','CMP abs,Y','NOP','DCP abs,Y','NOP abs,X','CMP abs,X','DEC abs,X','DCP abs,X'],
+  ['CPX #','SBC (zp,X)','NOP #','ISC (zp,X)','CPX zp','SBC zp','INC zp','ISC zp','INX','SBC #','NOP','SBC #','CPX abs','SBC abs','INC abs','ISC abs'],
+  ['BEQ','SBC (zp),Y','JAM','ISC (zp),Y','NOP zp,X','SBC zp,X','INC zp,X','ISC zp,X','SED','SBC abs,Y','NOP','ISC abs,Y','NOP abs,X','SBC abs,X','INC abs,X','ISC abs,X'],
+];
+export const OPCODE_NAMES: readonly string[] = OPCODE_ROWS.flat();
 
 // Base cycle count of every NMOS 6502 opcode (documented and undocumented).
 // Page-crossing and branch-taken penalties are added at execution time.
@@ -70,27 +58,59 @@ export interface BusInterface {
 // Callback invoked for every CPU cycle consumed while executing an instruction.
 // The host (Computer) uses it to advance cycle-locked peripherals (TIA, RIOT)
 // in lock-step with the CPU, so that each bus access lands at the correct
-// color clock. A no-op default keeps non-Atari modes unaffected.
+// color clock. With no hook (Ben Eater / test modes) nothing is called at all.
 export type CycleHook = (cpuCycles: number) => void;
+
+// lastOpcode markers for the non-instruction sequences shown by the CPU panel.
+const SEQ_RESET = -1;
+const SEQ_IRQ = -2;
+const SEQ_NMI = -3;
 
 export class CPU6502 {
   public registers: CpuRegisters;
-  public lastInstruction: string = "RESET";
+
+  /**
+   * IRQ input level (active = true). Level-triggered: the host keeps it in
+   * sync with the devices' IRQ outputs; it is taken before the next
+   * instruction while the I flag is clear.
+   */
+  public irqLine = false;
+  // NMI is edge-triggered: a request is latched until it is serviced.
+  private nmiPending = false;
 
   private readonly bus: BusInterface;
 
   // Peripheral cycle hook and per-instruction cycle accounting.
-  private cycleHook: CycleHook = () => { /* no-op until wired by the host */ };
+  private cycleHook: CycleHook | null = null;
   private instrCycles = 0;
+  // Set by the *WithPageCross addressing helpers (no per-access object).
+  private pageCrossed = false;
+  // Opcode of the last instruction (or a SEQ_* marker); named on demand.
+  private lastOpcode = SEQ_RESET;
 
   constructor(bus: BusInterface) {
     this.bus = bus;
     this.registers = this.getInitialRegisters();
   }
 
-  // Wire the per-cycle peripheral hook (used in Atari 2600 mode).
-  public setCycleHook(hook: CycleHook) {
+  /** Name of the last executed instruction (e.g. "LDA abs,X"), for display. */
+  public get lastInstruction(): string {
+    switch (this.lastOpcode) {
+      case SEQ_RESET: return 'RESET';
+      case SEQ_IRQ: return 'IRQ';
+      case SEQ_NMI: return 'NMI';
+      default: return OPCODE_NAMES[this.lastOpcode];
+    }
+  }
+
+  // Wire the per-cycle peripheral hook (used in Atari 2600 mode); null unwires it.
+  public setCycleHook(hook: CycleHook | null) {
     this.cycleHook = hook;
+  }
+
+  /** Request a non-maskable interrupt (falling edge on /NMI). */
+  public nmi() {
+    this.nmiPending = true;
   }
 
   // Cycle-locked bus access. Each real 6502 bus access consumes one CPU cycle;
@@ -99,13 +119,13 @@ export class CPU6502 {
   // end of their cycle. Phase order per cycle: advance TIA/RIOT -> bus access.
   private rd(addr: number): number {
     this.instrCycles++;
-    this.cycleHook(1);
+    if (this.cycleHook !== null) this.cycleHook(1);
     return this.bus.read(addr);
   }
 
   private wr(addr: number, val: number): void {
     this.instrCycles++;
-    this.cycleHook(1);
+    if (this.cycleHook !== null) this.cycleHook(1);
     this.bus.write(addr, val);
   }
 
@@ -115,7 +135,7 @@ export class CPU6502 {
   // indexed store hit the TIA 3 color clocks early (e.g. STA RESP0,X).
   private idle(): void {
     this.instrCycles++;
-    this.cycleHook(1);
+    if (this.cycleHook !== null) this.cycleHook(1);
   }
 
   // Read-modify-write: read, write the ORIGINAL value back (the NMOS 6502's
@@ -138,7 +158,9 @@ export class CPU6502 {
 
   public reset() {
     this.registers = this.getInitialRegisters();
-    this.lastInstruction = "RESET";
+    this.lastOpcode = SEQ_RESET;
+    this.irqLine = false;
+    this.nmiPending = false;
 
     // Read Reset Vector directly (no peripheral ticking during reset).
     const low = this.bus.read(0xFFFC);
@@ -161,6 +183,52 @@ export class CPU6502 {
     return this.rd(0x100 + this.registers.sp);
   }
 
+  // Status register as pushed on the stack (bit 5 always set; B as given).
+  private packFlags(b: boolean): number {
+    const f = this.registers.flags;
+    return (f.N ? 0x80 : 0) | (f.V ? 0x40 : 0) | 0x20 | (b ? 0x10 : 0) |
+      (f.D ? 0x08 : 0) | (f.I ? 0x04 : 0) | (f.Z ? 0x02 : 0) | (f.C ? 0x01 : 0);
+  }
+
+  private unpackFlags(p: number) {
+    const f = this.registers.flags;
+    f.C = (p & 0x01) !== 0;
+    f.Z = (p & 0x02) !== 0;
+    f.I = (p & 0x04) !== 0;
+    f.D = (p & 0x08) !== 0;
+    f.V = (p & 0x40) !== 0;
+    f.N = (p & 0x80) !== 0;
+  }
+
+  /**
+   * Hardware interrupt sequence (IRQ or NMI): 7 cycles - two internal cycles,
+   * push PC and P (B clear), set I, fetch the vector.
+   */
+  private interrupt(vector: number, marker: number): number {
+    this.instrCycles = 0;
+    this.lastOpcode = marker;
+    this.idle();
+    this.idle();
+    this.push(this.registers.pc >> 8);
+    this.push(this.registers.pc & 0xFF);
+    this.push(this.packFlags(false));
+    this.registers.flags.I = true;
+    const lo = this.rd(vector);
+    const hi = this.rd(vector + 1);
+    this.registers.pc = (hi << 8) | lo;
+    return 7;
+  }
+
+  /** Relative branch: returns the extra cycles (1 if taken, 2 across a page). */
+  private branch(taken: boolean): number {
+    const offset = this.getByte();
+    if (!taken) return 0;
+    const oldPc = this.registers.pc;
+    const newPc = (oldPc + (offset < 0x80 ? offset : offset - 0x100)) & 0xFFFF;
+    this.registers.pc = newPc;
+    return (oldPc & 0xFF00) === (newPc & 0xFF00) ? 1 : 2;
+  }
+
   private setZN(val: number) {
     this.registers.flags.Z = (val === 0);
     this.registers.flags.N = (val & 0x80) !== 0;
@@ -168,7 +236,7 @@ export class CPU6502 {
 
   private getByte(): number {
     const v = this.rd(this.registers.pc);
-    this.registers.pc++;
+    this.registers.pc = (this.registers.pc + 1) & 0xFFFF;
     return v;
   }
 
@@ -181,7 +249,7 @@ export class CPU6502 {
   // Addressing modes
   private addrImm(): number {
     const addr = this.registers.pc;
-    this.registers.pc++;
+    this.registers.pc = (addr + 1) & 0xFFFF;
     return addr;
   }
 
@@ -218,20 +286,20 @@ export class CPU6502 {
     return addr;
   }
 
-  private addrAbsXWithPageCross(): { addr: number; pageCrossed: boolean } {
+  private addrAbsXWithPageCross(): number {
     const base = this.getWord();
     const addr = (base + this.registers.x) & 0xFFFF;
-    const pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
-    if (pageCrossed) this.idle(); // read from the wrong page, then the real one
-    return { addr, pageCrossed };
+    this.pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
+    if (this.pageCrossed) this.idle(); // read from the wrong page, then the real one
+    return addr;
   }
 
-  private addrAbsYWithPageCross(): { addr: number; pageCrossed: boolean } {
+  private addrAbsYWithPageCross(): number {
     const base = this.getWord();
     const addr = (base + this.registers.y) & 0xFFFF;
-    const pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
-    if (pageCrossed) this.idle();
-    return { addr, pageCrossed };
+    this.pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
+    if (this.pageCrossed) this.idle();
+    return addr;
   }
 
   private addrIndX(): number {
@@ -251,24 +319,34 @@ export class CPU6502 {
     return (((hi << 8) | lo) + this.registers.y) & 0xFFFF;
   }
 
-  private addrIndYWithPageCross(): { addr: number; pageCrossed: boolean } {
+  private addrIndYWithPageCross(): number {
     const zp = this.getByte();
     const lo = this.rd(zp);
     const hi = this.rd((zp + 1) & 0xFF);
     const base = (hi << 8) | lo;
     const addr = (base + this.registers.y) & 0xFFFF;
-    const pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
-    if (pageCrossed) this.idle();
-    return { addr, pageCrossed };
+    this.pageCrossed = (base & 0xFF00) !== (addr & 0xFF00);
+    if (this.pageCrossed) this.idle();
+    return addr;
   }
 
   // eslint-disable-next-line sonarjs/cognitive-complexity
   public clock(): number {
+    // Interrupts are sampled between instructions: NMI first, then IRQ if
+    // the I flag allows it.
+    if (this.nmiPending) {
+      this.nmiPending = false;
+      return this.interrupt(0xFFFA, SEQ_NMI);
+    }
+    if (this.irqLine && !this.registers.flags.I) {
+      return this.interrupt(0xFFFE, SEQ_IRQ);
+    }
+
     this.instrCycles = 0;
     const pc = this.registers.pc;
     const opcode = this.rd(pc);
-    this.lastInstruction = OPCODE_NAMES[opcode] || `OP ${opcode.toString(16).toUpperCase()}`;
-    this.registers.pc++;
+    this.lastOpcode = opcode;
+    this.registers.pc = (pc + 1) & 0xFFFF;
 
     const cycles = OPCODE_CYCLES[opcode];
     let extraCycles = 0;
@@ -284,22 +362,22 @@ export class CPU6502 {
       case 0xB5: this.registers.a = this.rd(this.addrZpX()); this.setZN(this.registers.a); break;
       case 0xAD: this.registers.a = this.rd(this.addrAbs()); this.setZN(this.registers.a); break;
       case 0xBD: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.registers.a = this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0xB9: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.registers.a = this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0xA1: this.registers.a = this.rd(this.addrIndX()); this.setZN(this.registers.a); break;
       case 0xB1: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.registers.a = this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -309,9 +387,9 @@ export class CPU6502 {
       case 0xB6: this.registers.x = this.rd(this.addrZpY()); this.setZN(this.registers.x); break;
       case 0xAE: this.registers.x = this.rd(this.addrAbs()); this.setZN(this.registers.x); break;
       case 0xBE: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.registers.x = this.rd(addr); this.setZN(this.registers.x);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -321,9 +399,9 @@ export class CPU6502 {
       case 0xB4: this.registers.y = this.rd(this.addrZpX()); this.setZN(this.registers.y); break;
       case 0xAC: this.registers.y = this.rd(this.addrAbs()); this.setZN(this.registers.y); break;
       case 0xBC: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.registers.y = this.rd(addr); this.setZN(this.registers.y);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -372,18 +450,12 @@ export class CPU6502 {
         this.idle(); this.idle(); // dummy fetch, stack pointer increment
         const lo = this.pop();
         const hi = this.pop();
-        this.registers.pc = ((hi << 8) | lo) + 1;
+        this.registers.pc = (((hi << 8) | lo) + 1) & 0xFFFF;
         break;
       }
       case 0x40: {
         this.idle(); this.idle();
-        const flags = this.pop();
-        this.registers.flags.C = !!(flags & 0x01);
-        this.registers.flags.Z = !!(flags & 0x02);
-        this.registers.flags.I = !!(flags & 0x04);
-        this.registers.flags.D = !!(flags & 0x08);
-        this.registers.flags.V = !!(flags & 0x40);
-        this.registers.flags.N = !!(flags & 0x80);
+        this.unpackFlags(this.pop());
         const lo = this.pop();
         const hi = this.pop();
         this.registers.pc = (hi << 8) | lo;
@@ -391,86 +463,14 @@ export class CPU6502 {
       }
 
       // Branches
-      case 0xD0: {
-        const offset = this.getByte();
-        if (!this.registers.flags.Z) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
-      case 0xF0: {
-        const offset = this.getByte();
-        if (this.registers.flags.Z) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
-      case 0x10: {
-        const offset = this.getByte();
-        if (!this.registers.flags.N) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
-      case 0x30: {
-        const offset = this.getByte();
-        if (this.registers.flags.N) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
-      case 0x90: {
-        const offset = this.getByte();
-        if (!this.registers.flags.C) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
-      case 0xB0: {
-        const offset = this.getByte();
-        if (this.registers.flags.C) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
-      case 0x50: {
-        const offset = this.getByte();
-        if (!this.registers.flags.V) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
-      case 0x70: {
-        const offset = this.getByte();
-        if (this.registers.flags.V) {
-          const oldPc = this.registers.pc;
-          this.registers.pc += (offset > 127 ? offset - 256 : offset);
-          extraCycles++;
-          if ((oldPc & 0xFF00) !== (this.registers.pc & 0xFF00)) extraCycles++;
-        }
-        break;
-      }
+      case 0xD0: extraCycles = this.branch(!this.registers.flags.Z); break;
+      case 0xF0: extraCycles = this.branch(this.registers.flags.Z); break;
+      case 0x10: extraCycles = this.branch(!this.registers.flags.N); break;
+      case 0x30: extraCycles = this.branch(this.registers.flags.N); break;
+      case 0x90: extraCycles = this.branch(!this.registers.flags.C); break;
+      case 0xB0: extraCycles = this.branch(this.registers.flags.C); break;
+      case 0x50: extraCycles = this.branch(!this.registers.flags.V); break;
+      case 0x70: extraCycles = this.branch(this.registers.flags.V); break;
 
       // INC/DEC Register
       case 0xE8: this.registers.x = (this.registers.x + 1) & 0xFF; this.setZN(this.registers.x); break;
@@ -501,30 +501,8 @@ export class CPU6502 {
       // Stack
       case 0x48: this.idle(); this.push(this.registers.a); break;
       case 0x68: this.idle(); this.idle(); this.registers.a = this.pop(); this.setZN(this.registers.a); break;
-      case 0x08: {
-        let p = 0x20; // Bit 5 always set
-        if (this.registers.flags.C) p |= 0x01;
-        if (this.registers.flags.Z) p |= 0x02;
-        if (this.registers.flags.I) p |= 0x04;
-        if (this.registers.flags.D) p |= 0x08;
-        p |= 0x10; // B flag set on PHP
-        if (this.registers.flags.V) p |= 0x40;
-        if (this.registers.flags.N) p |= 0x80;
-        this.idle();
-        this.push(p);
-        break;
-      }
-      case 0x28: {
-        this.idle(); this.idle();
-        const p = this.pop();
-        this.registers.flags.C = !!(p & 0x01);
-        this.registers.flags.Z = !!(p & 0x02);
-        this.registers.flags.I = !!(p & 0x04);
-        this.registers.flags.D = !!(p & 0x08);
-        this.registers.flags.V = !!(p & 0x40);
-        this.registers.flags.N = !!(p & 0x80);
-        break;
-      }
+      case 0x08: this.idle(); this.push(this.packFlags(true)); break; // B set on PHP
+      case 0x28: this.idle(); this.idle(); this.unpackFlags(this.pop()); break;
 
       // Flags
       case 0x18: this.registers.flags.C = false; break;
@@ -541,22 +519,22 @@ export class CPU6502 {
       case 0x15: this.registers.a |= this.rd(this.addrZpX()); this.setZN(this.registers.a); break;
       case 0x0D: this.registers.a |= this.rd(this.addrAbs()); this.setZN(this.registers.a); break;
       case 0x1D: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.registers.a |= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x19: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.registers.a |= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x01: this.registers.a |= this.rd(this.addrIndX()); this.setZN(this.registers.a); break;
       case 0x11: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.registers.a |= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -566,22 +544,22 @@ export class CPU6502 {
       case 0x35: this.registers.a &= this.rd(this.addrZpX()); this.setZN(this.registers.a); break;
       case 0x2D: this.registers.a &= this.rd(this.addrAbs()); this.setZN(this.registers.a); break;
       case 0x3D: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.registers.a &= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x39: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.registers.a &= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x21: this.registers.a &= this.rd(this.addrIndX()); this.setZN(this.registers.a); break;
       case 0x31: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.registers.a &= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -591,22 +569,22 @@ export class CPU6502 {
       case 0x55: this.registers.a ^= this.rd(this.addrZpX()); this.setZN(this.registers.a); break;
       case 0x4D: this.registers.a ^= this.rd(this.addrAbs()); this.setZN(this.registers.a); break;
       case 0x5D: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.registers.a ^= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x59: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.registers.a ^= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x41: this.registers.a ^= this.rd(this.addrIndX()); this.setZN(this.registers.a); break;
       case 0x51: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.registers.a ^= this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -616,22 +594,22 @@ export class CPU6502 {
       case 0x75: this.adc(this.rd(this.addrZpX())); break;
       case 0x6D: this.adc(this.rd(this.addrAbs())); break;
       case 0x7D: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.adc(this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x79: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.adc(this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0x61: this.adc(this.rd(this.addrIndX())); break;
       case 0x71: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.adc(this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -641,22 +619,22 @@ export class CPU6502 {
       case 0xF5: this.sbc(this.rd(this.addrZpX())); break;
       case 0xED: this.sbc(this.rd(this.addrAbs())); break;
       case 0xFD: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.sbc(this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0xF9: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.sbc(this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0xE1: this.sbc(this.rd(this.addrIndX())); break;
       case 0xF1: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.sbc(this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -666,22 +644,22 @@ export class CPU6502 {
       case 0xD5: this.cmp(this.registers.a, this.rd(this.addrZpX())); break;
       case 0xCD: this.cmp(this.registers.a, this.rd(this.addrAbs())); break;
       case 0xDD: {
-        const { addr, pageCrossed } = this.addrAbsXWithPageCross();
+        const addr = this.addrAbsXWithPageCross();
         this.cmp(this.registers.a, this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0xD9: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.cmp(this.registers.a, this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0xC1: this.cmp(this.registers.a, this.rd(this.addrIndX())); break;
       case 0xD1: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.cmp(this.registers.a, this.rd(addr));
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -729,18 +707,11 @@ export class CPU6502 {
 
       // BRK
       case 0x00: {
-        this.registers.pc++;
+        this.registers.pc = (this.registers.pc + 1) & 0xFFFF;
         this.idle(); // padding byte fetch
         this.push(this.registers.pc >> 8);
         this.push(this.registers.pc & 0xFF);
-        let p = 0x30; // B and bit 5 set
-        if (this.registers.flags.C) p |= 0x01;
-        if (this.registers.flags.Z) p |= 0x02;
-        if (this.registers.flags.I) p |= 0x04;
-        if (this.registers.flags.D) p |= 0x08;
-        if (this.registers.flags.V) p |= 0x40;
-        if (this.registers.flags.N) p |= 0x80;
-        this.push(p);
+        this.push(this.packFlags(true)); // B set: software interrupt
         this.registers.flags.I = true;
         const lo = this.rd(0xFFFE);
         const hi = this.rd(0xFFFF);
@@ -797,16 +768,16 @@ export class CPU6502 {
       case 0xB7: this.registers.a = this.registers.x = this.rd(this.addrZpY()); this.setZN(this.registers.a); break;
       case 0xAF: this.registers.a = this.registers.x = this.rd(this.addrAbs()); this.setZN(this.registers.a); break;
       case 0xBF: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         this.registers.a = this.registers.x = this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
       case 0xA3: this.registers.a = this.registers.x = this.rd(this.addrIndX()); this.setZN(this.registers.a); break;
       case 0xB3: {
-        const { addr, pageCrossed } = this.addrIndYWithPageCross();
+        const addr = this.addrIndYWithPageCross();
         this.registers.a = this.registers.x = this.rd(addr); this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -974,11 +945,11 @@ export class CPU6502 {
 
       // LAS/LAR (mem & SP -> A, X, SP)
       case 0xBB: {
-        const { addr, pageCrossed } = this.addrAbsYWithPageCross();
+        const addr = this.addrAbsYWithPageCross();
         const val = this.rd(addr) & this.registers.sp;
         this.registers.a = this.registers.x = this.registers.sp = val;
         this.setZN(this.registers.a);
-        if (pageCrossed) extraCycles++;
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
@@ -992,14 +963,15 @@ export class CPU6502 {
       case 0x14: case 0x34: case 0x54: case 0x74: case 0xD4: case 0xF4: this.addrZpX(); break; // 2-byte NOPs (zp,x)
       case 0x0C: this.addrAbs(); break; // 3-byte NOP (abs)
       case 0x1C: case 0x3C: case 0x5C: case 0x7C: case 0xDC: case 0xFC: { // 3-byte NOPs (abs,x)
-        if (this.addrAbsXWithPageCross().pageCrossed) extraCycles++;
+        this.addrAbsXWithPageCross();
+        if (this.pageCrossed) extraCycles++;
         break;
       }
 
       // JAM/KIL (halt the CPU - we just do nothing and stay at same PC)
       case 0x02: case 0x12: case 0x22: case 0x32: case 0x42: case 0x52:
       case 0x62: case 0x72: case 0x92: case 0xB2: case 0xD2: case 0xF2:
-        this.registers.pc--; // Stay at same instruction (halt)
+        this.registers.pc = pc; // Stay at same instruction (halt)
         break;
 
       default: break;
@@ -1009,7 +981,7 @@ export class CPU6502 {
     // (implied/accumulator ops, branch penalties, internal cycles). This keeps
     // the peripheral clock advanced by exactly the instruction's cycle count.
     const total = cycles + extraCycles;
-    if (total > this.instrCycles) {
+    if (total > this.instrCycles && this.cycleHook !== null) {
       this.cycleHook(total - this.instrCycles);
     }
     return total;

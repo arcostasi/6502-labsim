@@ -372,14 +372,15 @@ export const TestRunner: React.FC<TestRunnerProps> = ({ onClose }) => {
     setCurrentTest(null);
   }, []);
 
-  // Calculate stats
-  const resultValues = Object.keys(results).map((key) => results[key]);
+  // Calculate stats over the selected tests only: results kept from an
+  // earlier run of other suites must not push progress past 100%.
+  const resultValues = [...selectedTests].map((name) => results[name]).filter((r): r is TestResult => r !== undefined);
   const stats = {
     total: selectedTests.size,
     passed: resultValues.filter(r => r.status === 'success').length,
     failed: resultValues.filter(r => r.status === 'failed').length,
     timeout: resultValues.filter(r => r.status === 'timeout').length,
-    pending: selectedTests.size - Object.keys(results).length,
+    pending: selectedTests.size - resultValues.length,
   };
 
   const progressPercent = stats.total > 0

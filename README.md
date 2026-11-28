@@ -9,8 +9,8 @@ An interactive, cycle-exact simulator of a **MOS 6502** computer, inspired by [B
 ## Features
 
 - **6502 CPU**: all 256 opcodes with exact cycle counts (undocumented ones included), BCD mode, NMI/IRQ, and every bus access on its real cycle, which is what Atari 2600 beam racing needs.
-- **Assembler in the editor**: Ben Eater-style syntax with constants, expressions (`<label`, `>label`, `label+1`) and `.ORG` `.BYTE` `.WORD` `.ASCIIZ` `.RES`, errors with line numbers, and live highlighting of the executing line. A MACRO-10 assembler builds Microsoft BASIC from its 1978 source.
-- **Peripherals on breakout boards**: 6522 VIA with LEDs and an HD44780 LCD, 6551 ACIA serial terminal, MC6845 CRTC 80×25 text screen with a hardware cursor, scrolling and seven phosphor colours, and the Atari 2600 TIA + RIOT with joystick and sound.
+- **Assembler in the editor**: Ben Eater-style syntax with constants, expressions (`<label`, `>label`, `label+1`) and `.ORG` `.BYTE` `.WORD` `.ASCIIZ` `.RES`, errors with line numbers, live highlighting of the executing line, and breakpoints (click a line number; a run halts there). A MACRO-10 assembler builds Microsoft BASIC from its 1978 source.
+- **Peripherals on breakout boards**: 6522 VIA with LEDs, an HD44780 LCD, both timers and the IRQ flags (plus CA1 and NMI push buttons), 6551 ACIA serial terminal, MC6845 CRTC 80×25 text screen with a hardware cursor, scrolling and seven phosphor colours, and the Atari 2600 TIA + RIOT with joystick and sound.
 - **Live bus view**: address and data LEDs, R/W, clock from single-step to 1 MHz (or the 2600's 1.19 MHz) and a cycle counter.
 - **Test Runner**: 60+ validation suites (Klaus Dormann, Bruce Clark, Avery Lee, Lorenz) run in the browser with pass/fail/timeout per test.
 - **Optional AI**: describe a program and generate it with Google Gemini.
@@ -24,7 +24,7 @@ An interactive, cycle-exact simulator of a **MOS 6502** computer, inspired by [B
 | `$4800–$4801` | MC6845 CRTC registers |
 | `$5000–$5003` | 6551 ACIA |
 | `$6000–$600F` | 6522 VIA: Port B = LCD data and LEDs, Port A = LCD E/RW/RS (bits 0/1/2) |
-| `$8000–$FFFF` | EEPROM (32 KB), your program; reset vector at `$FFFC` |
+| `$8000–$FFFF` | EEPROM (32 KB, read-only), your program; vectors at `$FFFA` (NMI), `$FFFC` (reset), `$FFFE` (IRQ) |
 
 Loading an Atari 2600 cartridge switches the bus to the 2600's own address decoding.
 
@@ -35,7 +35,7 @@ Pick one from the menu (they are grouped by device) or press **BLANK** to start 
 | Device | Examples |
 |---|---|
 | LCD | Hello, world! · Binary to decimal · Marquee |
-| LEDs | Binary counter · Blink · Knight Rider scanner |
+| LEDs | Binary counter · Blink · Knight Rider scanner · Timer interrupts |
 | Serial | Hello, serial! · Echo · Single-digit adder · Fibonacci · The stack, step by step · RAM self-test · Sieve of Eratosthenes · Memory monitor (Wozmon-style) |
 | 6845 | Typewriter with hardware scroll · Conway's Game of Life · Snake |
 | Classic | Microsoft BASIC 1.1 (1978) |

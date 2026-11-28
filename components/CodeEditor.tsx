@@ -13,9 +13,14 @@ interface CodeEditorProps {
   activeLine?: number;
   readOnly?: boolean;
   whitespace?: WhitespaceMarks;
+  /** Source lines (0-based) holding a breakpoint. */
+  breakpoints?: ReadonlySet<number>;
+  /** Called with the line whose number was clicked in the gutter. */
+  onToggleBreakpoint?: (line: number) => void;
 }
 
 const LINE_HEIGHT = 21; // px, matches leading-5.25
+const PAD_TOP = 16;     // px, matches pt-4 / p-4
 
 // Mnemonics, including the MACRO-10 / M6502 addressing-mode suffixes used by
 // Microsoft BASIC's source (LDAI = immediate, LDADY = (zp),Y, JMPD = indirect).
@@ -69,7 +74,7 @@ export function highlight(text: string, ws: WhitespaceMarks = { spaces: false, t
 
 const NO_MARKS: WhitespaceMarks = { spaces: false, tabs: false };
 
-export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeLine, readOnly, whitespace = NO_MARKS }) => {
+const CodeEditorBase: React.FC<CodeEditorProps> = ({ value, onChange, activeLine, readOnly, whitespace = NO_MARKS, breakpoints, onToggleBreakpoint }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -99,6 +104,25 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeL
 
   const hasActive = activeLine !== undefined && activeLine !== -1;
 
+  // Gutter click -> the line under the pointer.
+  const handleGutterClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onToggleBreakpoint) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const line = Math.floor((e.clientY - rect.top - PAD_TOP + scrollTop) / LINE_HEIGHT);
+    if (line >= 0 && line < lineCount) onToggleBreakpoint(line);
+  };
+
+  // Breakpoint dots scroll with the line numbers (the gutter clips them).
+  const breakpointMarks = breakpoints && breakpoints.size > 0
+    ? [...breakpoints].filter((line) => line < lineCount).map((line) => (
+      <div
+        key={line}
+        className="pointer-events-none absolute left-1.5 h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.8)]"
+        style={{ top: PAD_TOP + line * LINE_HEIGHT - scrollTop + (LINE_HEIGHT - 10) / 2 }}
+      />
+    ))
+    : null;
+
   // Auto-scroll to keep the active line centred.
   useEffect(() => {
     if (hasActive && textareaRef.current) {
@@ -110,10 +134,15 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeL
   return (
     <div className="relative w-full h-full flex bg-[#0e1114] overflow-hidden font-mono">
       {/* Line Numbers & Execution Indicator: an amber terminal margin */}
-      <div className="relative w-14 shrink-0 bg-[#0b0d10] text-amber-700/70 text-right border-r border-white/[0.06] pt-4 pb-4 select-none overflow-hidden text-[12px] font-medium tracking-wide">
+      <div
+        className={`relative w-14 shrink-0 bg-[#0b0d10] text-amber-700/70 text-right border-r border-white/[0.06] pt-4 pb-4 select-none overflow-hidden text-[12px] font-medium tracking-wide ${onToggleBreakpoint ? 'cursor-pointer' : ''}`}
+        onClick={handleGutterClick}
+        title={onToggleBreakpoint ? 'Click a line number to set or clear a breakpoint' : undefined}
+      >
         <div style={{ transform: `translateY(-${scrollTop}px)` }}>
           {lineNumbers}
         </div>
+        {breakpointMarks}
         {/* Execution pointer: an amber arrow tag over the line number, its tip
             pointing at the code. The glow sits on the wrapper because a
             filter on the clipped shape itself would be clipped away. */}
@@ -191,3 +220,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({ value, onChange, activeL
     </div>
   );
 };
+
+// Memoised: while the CPU spins on one line nothing here needs to change.
+export const CodeEditor = React.memo(CodeEditorBase);

@@ -89,6 +89,11 @@ export interface ComputerState {
     portB: number;
     ddrA: number;
     ddrB: number;
+    t1: number;   // timer 1 counter
+    t2: number;   // timer 2 counter
+    ifr: number;  // interrupt flags (bit 7 = /IRQ asserted)
+    ier: number;  // interrupt enable
+    irq: boolean;
   };
   lcd: LcdState;
   tia: TiaState;

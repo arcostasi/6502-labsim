@@ -7,6 +7,7 @@ import { RIOT } from './riot';
 import { ACIA6551 } from './acia';
 import { CRTC6845 } from './crtc6845';
 import { Bus } from './bus';
+import { share } from './structuralShare';
 
 export class Computer {
   private readonly cpu: CPU6502;
@@ -19,6 +20,12 @@ export class Computer {
 
   private cycles = 0;
 
+  // Breakpoints (PC values) checked by run(); empty = no per-instruction cost.
+  private breakpoints = new Set<number>();
+
+  // Bound once: attached to the CPU only in Atari 2600 mode.
+  private readonly atariHook = (cpuCycles: number) => this.tickAtariPeripherals(cpuCycles);
+
   constructor() {
     this.tia = new TIA();
     this.via = new VIA6522();
@@ -28,15 +35,19 @@ export class Computer {
     this.bus = new Bus(this.tia, this.via, this.riot, this.acia, this.crtc);
     this.cpu = new CPU6502(this.bus);
 
-    // Lock the cycle-clocked peripherals (TIA at 3x, RIOT at 1x) to the CPU.
-    // The hook fires once per CPU cycle DURING instruction execution, so every
-    // TIA register access lands at the correct color clock. Only active in
-    // Atari 2600 mode; Ben Eater / test modes leave the TIA untouched.
-    this.cpu.setCycleHook((cpuCycles) => this.tickAtariPeripherals(cpuCycles));
+    // The cycle-clocked Atari peripherals (TIA at 3x, RIOT at 1x) are locked
+    // to the CPU by a hook that fires once per CPU cycle DURING instruction
+    // execution, so every TIA register access lands at the correct color
+    // clock. It is attached only in Atari 2600 mode (see syncCycleHook); Ben
+    // Eater / test modes run the CPU with no per-cycle call at all.
+    this.syncCycleHook();
+  }
+
+  private syncCycleHook() {
+    this.cpu.setCycleHook(this.bus.mode === 'ATARI_2600' ? this.atariHook : null);
   }
 
   private tickAtariPeripherals(cpuCycles: number) {
-    if (this.bus.mode !== 'ATARI_2600') return;
     const colorClocks = cpuCycles * 3;
     for (let i = 0; i < colorClocks; i++) {
       this.tia.step();
@@ -51,6 +62,7 @@ export class Computer {
       this.bus.loadRom(romImage);
     }
 
+    this.syncCycleHook();
     this.cpu.reset();
     this.via.reset();
     this.tia.reset();
@@ -62,6 +74,7 @@ export class Computer {
 
   public loadCartridge(data: Uint8Array) {
     this.bus.loadCartridge(data);
+    this.syncCycleHook();
     this.tia.reset();
     this.riot.reset();
     this.cpu.reset();
@@ -71,6 +84,7 @@ export class Computer {
   // Load a full 64KB memory image (for functional tests)
   public loadFullImage(data: Uint8Array) {
     this.bus.loadFullImage(data);
+    this.syncCycleHook();
     this.via.reset();
     this.tia.reset();
     this.riot.reset();
@@ -88,8 +102,57 @@ export class Computer {
   }
 
   private clockBenEater() {
+    // /IRQ is a wired-OR of the VIA and ACIA outputs.
+    this.cpu.irqLine = this.via.irqOut || this.acia.irqOut;
     const cpuCycles = this.cpu.clock();
+    this.via.tick(cpuCycles);
     this.cycles += cpuCycles;
+  }
+
+  /**
+   * Run for (at least) the given number of CPU cycles, a whole instruction at
+   * a time, stopping early at a breakpoint. The loop lives here so the host's
+   * per-instruction cost is one call, not a call plus a cycle-count query.
+   *
+   * `skipFirstBreak` lets execution leave the breakpoint it is sitting on.
+   */
+  public run(cycles: number, skipFirstBreak = false): { cycles: number; hitBreakpoint: boolean } {
+    const start = this.cycles;
+    const goal = start + cycles;
+    const bps = this.breakpoints;
+    const checkBreaks = bps.size > 0;
+    const atari = this.bus.mode === 'ATARI_2600';
+    let first = skipFirstBreak;
+
+    while (this.cycles < goal) {
+      if (checkBreaks && !first && bps.has(this.cpu.registers.pc)) {
+        return { cycles: this.cycles - start, hitBreakpoint: true };
+      }
+      first = false;
+      if (atari) this.clockAtari();
+      else this.clockBenEater();
+    }
+    return { cycles: this.cycles - start, hitBreakpoint: false };
+  }
+
+  /** True when the next instruction to execute is on a breakpoint. */
+  public isAtBreakpoint(): boolean {
+    return this.breakpoints.size > 0 && this.breakpoints.has(this.cpu.registers.pc);
+  }
+
+  /** Replace the set of breakpoint addresses. */
+  public setBreakpoints(addresses: Iterable<number>) {
+    this.breakpoints = new Set(addresses);
+  }
+
+  /** Trigger a non-maskable interrupt (e.g. an NMI push button). */
+  public triggerNmi() {
+    this.cpu.nmi();
+  }
+
+  /** Drive the VIA's CA1 input (true = high). */
+  public setViaCA1(level: boolean) {
+    this.via.setCA1(level);
   }
 
   private advanceWsyncCycle() {
@@ -132,13 +195,9 @@ export class Computer {
   public clockScanline(): number {
     if (this.bus.mode !== 'ATARI_2600') {
       // Non-Atari mode: just execute 76 cycles worth of instructions
-      let cyclesExecuted = 0;
-      while (cyclesExecuted < 76) {
-        const c = this.cpu.clock();
-        cyclesExecuted += c;
-        this.cycles += c;
-      }
-      return cyclesExecuted;
+      const start = this.cycles;
+      while (this.cycles - start < 76) this.clockBenEater();
+      return this.cycles - start;
     }
 
     // Atari 2600 mode: execute until we complete 76 CPU cycles
@@ -230,6 +289,14 @@ export class Computer {
     return this.cpu.registers.pc;
   }
 
+  // Last snapshot handed to the UI (see getState).
+  private lastState: ComputerState | null = null;
+
+  /**
+   * Snapshot of the machine for the UI. Parts that did not change since the
+   * previous call are returned as the previous objects (structural sharing),
+   * so memoised panels can skip re-rendering.
+   */
   public getState(): ComputerState {
     const busState = this.bus.getState();
     const tiaState = this.tia.getState();
@@ -238,8 +305,9 @@ export class Computer {
     const aciaState = this.acia.getState();
     const crtcState = this.crtc.getState();
 
-    return {
-      cpu: { ...this.cpu.registers },
+    const next: ComputerState = {
+      // Copy the flags too: the CPU mutates its flags object in place.
+      cpu: { ...this.cpu.registers, flags: { ...this.cpu.registers.flags } },
       ram: this.bus.getRamSlice(0, 0x20),
       rom: this.bus.getRamSlice(0xF000, 0x20),
       via: viaState,
@@ -251,6 +319,9 @@ export class Computer {
       cycles: this.cycles,
       lastInstruction: this.cpu.lastInstruction
     };
+    const shared = share<ComputerState>(this.lastState ?? next, next);
+    this.lastState = shared;
+    return shared;
   }
 
   // Direct access to TIA framebuffer for high-performance rendering

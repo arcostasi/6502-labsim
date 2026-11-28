@@ -39,6 +39,14 @@ export interface UseComputerReturn {
   // ACIA Serial
   sendSerialChar: (char: number) => void;
   clearAciaTxBuffer: () => void;
+
+  // Debugging: source lines (0-based) where a run halts.
+  breakpoints: ReadonlySet<number>;
+  toggleBreakpoint: (line: number) => void;
+
+  // Interrupt inputs (push buttons on the board)
+  setViaCA1: (level: boolean) => void;
+  triggerNmi: () => void;
 }
 
 export function useComputer(): UseComputerReturn {
@@ -61,6 +69,27 @@ export function useComputer(): UseComputerReturn {
   useEffect(() => {
     compRef.current.setTiaAudio(true);
   }, []);
+
+  // Breakpoints are kept as source lines and handed to the computer as the
+  // addresses those lines assembled to.
+  const [breakpoints, setBreakpoints] = useState<ReadonlySet<number>>(() => new Set());
+  const toggleBreakpoint = useCallback((line: number) => {
+    setBreakpoints(prev => {
+      const next = new Set(prev);
+      if (next.has(line)) next.delete(line);
+      else next.add(line);
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    const pcs: number[] = [];
+    if (breakpoints.size > 0) {
+      for (const [pc, line] of Object.entries(lineMapping)) {
+        if (breakpoints.has(line)) pcs.push(Number(pc));
+      }
+    }
+    compRef.current.setBreakpoints(pcs);
+  }, [breakpoints, lineMapping]);
 
   const syncState = useCallback(() => {
     setState(compRef.current.getState());
@@ -141,21 +170,19 @@ export function useComputer(): UseComputerReturn {
     syncState();
   }, [syncState]);
 
+  // Read the current config from the machine (not from React state), so
+  // these handlers stay stable and the memoised TIA panel is not re-rendered.
   const toggleTiaFormat = useCallback(() => {
-    if (!state) return;
-    compRef.current.setTiaConfig({
-      format: state.tia.config.format === 'NTSC' ? 'PAL' : 'NTSC'
-    });
+    const { format } = compRef.current.getTiaConfig();
+    compRef.current.setTiaConfig({ format: format === 'NTSC' ? 'PAL' : 'NTSC' });
     syncState();
-  }, [state, syncState]);
+  }, [syncState]);
 
   const toggleTiaScanlineLimit = useCallback(() => {
-    if (!state) return;
-    compRef.current.setTiaConfig({
-      scanlineLimit: !state.tia.config.scanlineLimit
-    });
+    const { scanlineLimit } = compRef.current.getTiaConfig();
+    compRef.current.setTiaConfig({ scanlineLimit: !scanlineLimit });
     syncState();
-  }, [state, syncState]);
+  }, [syncState]);
 
   const toggleTiaAudio = useCallback(() => {
     const newState = !audioEnabled;
@@ -189,6 +216,14 @@ export function useComputer(): UseComputerReturn {
     syncState();
   }, [syncState]);
 
+  const setViaCA1 = useCallback((level: boolean) => {
+    compRef.current.setViaCA1(level);
+  }, []);
+
+  const triggerNmi = useCallback(() => {
+    compRef.current.triggerNmi();
+  }, []);
+
   const handleEjectRom = useCallback(() => {
     handleLoadRom(new Uint8Array(0), '');
   }, [handleLoadRom]);
@@ -199,6 +234,7 @@ export function useComputer(): UseComputerReturn {
 
     setSelectedExampleId(exampleId);
     setError(null);
+    setBreakpoints(new Set());
 
     if (example.type === 'rom' && example.romPath) {
       // Load ROM from file
@@ -269,6 +305,14 @@ export function useComputer(): UseComputerReturn {
     let executedCycles = 0; // Total cycles actually executed since startTime
     let lastSyncTime = 0;  // Last time we synced React state
     const SYNC_INTERVAL_MS = 100; // Sync React state every 100ms (TIA renders independently)
+    // The first instruction of a run may sit on a breakpoint: step off it.
+    let leavingBreakpoint = true;
+
+    // Stop at a breakpoint: halt the run and show where it stopped.
+    const haltAtBreakpoint = () => {
+      syncState();
+      setIsRunning(false);
+    };
 
     // Cycle-accurate real-time execution for Atari 2600 mode.
     //
@@ -298,15 +342,15 @@ export function useComputer(): UseComputerReturn {
       }
 
       if (toRun > 0) {
-        const startCycles = compRef.current.getCycles();
-        const goal = startCycles + toRun;
-        // Guard bounds the loop even if getCycles is reset mid-run.
-        let guard = toRun + 2048;
-        while (compRef.current.getCycles() < goal && guard-- > 0) {
-          compRef.current.clock(); // handles WSYNC holds internally
-        }
-        executedCycles += compRef.current.getCycles() - startCycles;
+        // run() handles WSYNC holds internally.
+        const result = compRef.current.run(toRun, leavingBreakpoint);
+        leavingBreakpoint = false;
+        executedCycles += result.cycles;
         compRef.current.flushAudio();
+        if (result.hitBreakpoint) {
+          haltAtBreakpoint();
+          return;
+        }
       }
 
       // Sync React state at reduced frequency (registers/among panels).
@@ -341,15 +385,15 @@ export function useComputer(): UseComputerReturn {
       }
 
       if (cyclesToRun > 0) {
-        // clock() runs one whole instruction (2-7 cycles): advance by real CPU
-        // cycles, not by calls, so "1 MHz" really is one million cycles/s.
-        const startCycles = compRef.current.getCycles();
-        const goal = startCycles + cyclesToRun;
-        let guard = cyclesToRun + 16;
-        while (compRef.current.getCycles() < goal && guard-- > 0) {
-          compRef.current.clock();
+        // run() executes whole instructions (2-7 cycles) and advances by real
+        // CPU cycles, not by calls, so "1 MHz" really is one million cycles/s.
+        const result = compRef.current.run(cyclesToRun, leavingBreakpoint);
+        leavingBreakpoint = false;
+        executedCycles += result.cycles;
+        if (result.hitBreakpoint) {
+          haltAtBreakpoint();
+          return;
         }
-        executedCycles += compRef.current.getCycles() - startCycles;
         // Re-render at most ~30 times a second; the loop itself ticks every 4 ms.
         if (now - lastSyncTime > 33) {
           syncState();
@@ -366,11 +410,26 @@ export function useComputer(): UseComputerReturn {
       const elapsed = now - startTime;
 
       targetCycles = Math.floor((elapsed * clockSpeed) / 1000);
-      const cyclesToRun = targetCycles - executedCycles;
+      let cyclesToRun = targetCycles - executedCycles;
+
+      // Slow clocks step one instruction per tick. After a stall (background
+      // tab) drop the backlog instead of replaying it in one burst.
+      const maxCatchUp = Math.max(1, Math.ceil(clockSpeed / 10));
+      if (cyclesToRun > maxCatchUp) {
+        executedCycles = targetCycles - maxCatchUp;
+        cyclesToRun = maxCatchUp;
+      }
 
       if (cyclesToRun > 0) {
+        const comp = compRef.current;
         for (let i = 0; i < cyclesToRun; i++) {
-          compRef.current.clock();
+          if (!leavingBreakpoint && comp.isAtBreakpoint()) {
+            executedCycles += i;
+            haltAtBreakpoint();
+            return;
+          }
+          leavingBreakpoint = false;
+          comp.clock();
         }
         executedCycles += cyclesToRun;
         syncState();
@@ -434,5 +493,9 @@ export function useComputer(): UseComputerReturn {
     loadExample,
     sendSerialChar,
     clearAciaTxBuffer,
+    breakpoints,
+    toggleBreakpoint,
+    setViaCA1,
+    triggerNmi,
   };
 }

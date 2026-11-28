@@ -95,8 +95,22 @@ export class ACIA6551 {
   private rxBuffer: number[] = [];
   private txBuffer: number[] = [];
   
-  // TX buffer max size for visualization
-  private static readonly TX_BUFFER_MAX = 4096;
+  // Terminal scrollback kept for the visualization. When it fills up the
+  // oldest output is dropped in one chunk, so new output always shows.
+  private static readonly TX_BUFFER_MAX = 16384;
+  private static readonly TX_BUFFER_DROP = 4096;
+
+  // getState() snapshots of the buffers, rebuilt only after a change, so the
+  // UI receives the same array (and skips its work) while nothing changed.
+  private txVersion = 0;
+  private rxVersion = 0;
+  private txSnapshot: number[] = [];
+  private rxSnapshot: number[] = [];
+  private txSnapshotVersion = -1;
+  private rxSnapshotVersion = -1;
+
+  /** /IRQ output (true = asserted). */
+  public irqOut = false;
   
   // Callback for when data is transmitted (for terminal display)
   public onTransmit?: (char: number) => void;
@@ -112,6 +126,8 @@ export class ACIA6551 {
     this.control = 0;
     this.rxBuffer = [];
     this.txBuffer = [];
+    this.rxVersion++;
+    this.txVersion++;
     this.updateIrq();
   }
 
@@ -161,6 +177,7 @@ export class ACIA6551 {
     if (this.rxBuffer.length > 0) {
       this.dataRx = this.rxBuffer.shift()!;
       this.status |= STATUS_RDRF;
+      this.rxVersion++;
     }
     
     this.updateIrq();
@@ -169,8 +186,9 @@ export class ACIA6551 {
 
   private readStatus(): number {
     const status = this.status;
-    // Clear IRQ flag on status read (as per 6551 behavior)
+    // Reading the status clears the IRQ flag and releases /IRQ (6551).
     this.status &= ~STATUS_IRQ;
+    this.irqOut = false;
     return status;
   }
 
@@ -181,9 +199,11 @@ export class ACIA6551 {
     this.status &= ~STATUS_TDRE;
     
     // Add to TX buffer for visualization
-    if (this.txBuffer.length < ACIA6551.TX_BUFFER_MAX) {
-      this.txBuffer.push(this.dataTx);
+    if (this.txBuffer.length >= ACIA6551.TX_BUFFER_MAX) {
+      this.txBuffer.splice(0, ACIA6551.TX_BUFFER_DROP);
     }
+    this.txBuffer.push(this.dataTx);
+    this.txVersion++;
     
     // Call transmit callback (for terminal display)
     if (this.onTransmit) {
@@ -201,12 +221,22 @@ export class ACIA6551 {
     // Programmed reset clears status bits but preserves control/command
     this.status = STATUS_TDRE | STATUS_DSR | STATUS_DCD;
     this.rxBuffer = [];
+    this.rxVersion++;
     this.updateIrq();
   }
 
   private updateIrq() {
     let irqActive = false;
-    
+
+    // With DTR off (command bit 0 = 0) the 6551 disables the receiver and
+    // all of its interrupts.
+    if ((this.command & CMD_DTR) === 0) {
+      this.status &= ~STATUS_IRQ;
+      this.irqOut = false;
+      if (this.onIrq) this.onIrq(false);
+      return;
+    }
+
     // Check RX interrupt (if enabled and data available)
     const rxIntEnabled = (this.command & CMD_RX_INT_DIS) === 0;
     const rxDataReady = (this.status & STATUS_RDRF) !== 0;
@@ -226,7 +256,8 @@ export class ACIA6551 {
     } else {
       this.status &= ~STATUS_IRQ;
     }
-    
+    this.irqOut = irqActive;
+
     if (this.onIrq) {
       this.onIrq(irqActive);
     }
@@ -243,6 +274,7 @@ export class ACIA6551 {
       // Buffer the character if possible
       if (this.rxBuffer.length < 256) {
         this.rxBuffer.push(char);
+        this.rxVersion++;
       } else {
         // Buffer full, set overrun
         this.status |= STATUS_OVERRUN;
@@ -326,6 +358,23 @@ export class ACIA6551 {
    */
   public clearTxBuffer() {
     this.txBuffer = [];
+    this.txVersion++;
+  }
+
+  private txSnapshotFresh(): number[] {
+    if (this.txSnapshotVersion !== this.txVersion) {
+      this.txSnapshot = this.txBuffer.slice();
+      this.txSnapshotVersion = this.txVersion;
+    }
+    return this.txSnapshot;
+  }
+
+  private rxSnapshotFresh(): number[] {
+    if (this.rxSnapshotVersion !== this.rxVersion) {
+      this.rxSnapshot = this.rxBuffer.slice();
+      this.rxSnapshotVersion = this.rxVersion;
+    }
+    return this.rxSnapshot;
   }
 
   /**
@@ -338,8 +387,8 @@ export class ACIA6551 {
       status: this.status,
       command: this.command,
       control: this.control,
-      rxBuffer: [...this.rxBuffer],
-      txBuffer: [...this.txBuffer],
+      rxBuffer: this.rxSnapshotFresh(),
+      txBuffer: this.txSnapshotFresh(),
       rxFull: (this.status & STATUS_RDRF) !== 0,
       txEmpty: (this.status & STATUS_TDRE) !== 0,
       overrun: (this.status & STATUS_OVERRUN) !== 0,

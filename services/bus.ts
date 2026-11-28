@@ -89,10 +89,7 @@ export class Bus implements BusInterface {
     this.memory.fill(0);
 
     // Copy the entire image (up to 64KB)
-    const len = Math.min(data.length, MEMORY_SIZE);
-    for (let i = 0; i < len; i++) {
-      this.memory[i] = data[i];
-    }
+    this.memory.set(data.subarray(0, MEMORY_SIZE));
   }
 
   public loadCartridge(data: Uint8Array) {
@@ -101,19 +98,17 @@ export class Bus implements BusInterface {
     this.memory.fill(0);
     this.riot.reset();
 
-    // Load ROM with Mirroring for 2K/4K carts
-    if (data.length === 2048) {
-      // Mirror 2k to both halves of 4k space
-      for (let i = 0; i < 2048; i++) {
-        this.memory[0xF000 + i] = data[i];
-        this.memory[0xF800 + i] = data[i];
+    // The cartridge window is 4 KB ($F000-$FFFF as seen by the CPU). Images
+    // of 4 KB or less are mirrored across it (a 2 KB cart appears twice);
+    // larger, bank-switched images are not supported: their last 4 KB bank
+    // (which holds the reset vector) is mapped.
+    if (data.length === 0) return;
+    if (data.length <= 0x1000) {
+      for (let i = 0; i < 0x1000; i++) {
+        this.memory[0xF000 + i] = data[i % data.length];
       }
     } else {
-      // Assume 4k (or smaller padding to 4k)
-      const start = 0x10000 - data.length;
-      for (let i = 0; i < data.length; i++) {
-        this.memory[start + i] = data[i];
-      }
+      this.memory.set(data.subarray(data.length - 0x1000), 0xF000);
     }
   }
 
@@ -149,11 +144,14 @@ export class Bus implements BusInterface {
   }
 
   // --- Ben Eater Mode ---
+  // Memory map: RAM $0000-$3FFF, CRTC video RAM $4000-$47FF, CRTC $4800-$4801,
+  // ACIA $5000-$5003, VIA $6000-$600F, EEPROM $8000-$FFFF. Every I/O device
+  // lives in $4000-$7FFF, so one mask test sends RAM/ROM accesses straight
+  // to memory.
   private readBenEater(addr: number): number {
-    // In test mode, bypass I/O device mappings so full-image tests
-    // (e.g. AllSuiteA at $4000-$45C2) read from plain memory.
-    if (!this.testMode) {
-      // Check for I/O devices first
+    if (this.testMode) return this.readTestImage(addr);
+
+    if ((addr & 0xC000) === 0x4000) {
       if (addr >= ACIA_BASE && addr < ACIA_BASE + 4) {
         return this.acia.read(addr - ACIA_BASE);
       } else if (addr >= VIA_BASE && addr < VIA_BASE + 16) {
@@ -166,7 +164,12 @@ export class Bus implements BusInterface {
         return this.crtc.readVideoRam(addr - CRTC_VRAM_BASE);
       }
     }
+    return this.memory[addr];
+  }
 
+  // Full 64 KB test images (functional tests): plain memory everywhere, so
+  // e.g. AllSuiteA at $4000-$45C2 is not shadowed by the I/O devices.
+  private readTestImage(addr: number): number {
     // C64 VIC-II registers for Lorenz test compatibility
     // The waitborder loop checks:
     //   lda $d011 / bmi border (exit if bit 7 set, i.e., rasterline > 255)
@@ -188,8 +191,12 @@ export class Bus implements BusInterface {
   }
 
   private writeBenEater(addr: number, val: number) {
-    if (!this.testMode) {
-      // Check for I/O devices first
+    if (this.testMode) {
+      // Test images write everywhere, "ROM" included (self-modifying code).
+      this.memory[addr] = val;
+      return;
+    }
+    if ((addr & 0xC000) === 0x4000) {
       if (addr >= ACIA_BASE && addr < ACIA_BASE + 4) {
         this.acia.write(addr - ACIA_BASE, val);
         return;
@@ -206,8 +213,9 @@ export class Bus implements BusInterface {
         return;
       }
     }
-    // For functional tests, allow writing to entire memory space (including "ROM" area)
-    // This is needed because tests use self-modifying code and store data everywhere
+    // The EEPROM ignores writes, as on the real board: a stray store can no
+    // longer corrupt the program itself.
+    if (addr >= ROM_OFFSET) return;
     this.memory[addr] = val;
   }
 
