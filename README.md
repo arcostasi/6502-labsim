@@ -39,7 +39,7 @@ Pick one from the menu (they are grouped by device) or press **BLANK** to start 
 | Serial | Hello, serial! · Echo · Single-digit adder · Fibonacci · The stack, step by step · RAM self-test · Sieve of Eratosthenes · Memory monitor (Wozmon-style) |
 | 6845 | Typewriter with hardware scroll · Conway's Game of Life · Snake |
 | Classic | Microsoft BASIC 1.1 (1978) |
-| Atari 2600 | TIA test card (built from source; checks colours, objects, collisions, RIOT timer and inputs) |
+| Atari 2600 | 6502 LAB demo (SELECT steps through 7 screens: text, test card, sprites, raster bars, scroller, sound, joystick) · TIA test card. Both are built from source; make your own playfield text with `node tools/pf-text.mjs NAME "TEXT"` |
 
 ### Microsoft BASIC
 

@@ -204,6 +204,8 @@ export function useComputer(): UseComputerReturn {
     compRef.current.setTiaAudio(newState);
   }, [audioEnabled]);
 
+  // (SELECT / RESET taps are stretched to a minimum length by the Computer,
+  // in emulated time, so a game that reads them once per frame sees them.)
   const handleConsoleInput = useCallback((
     type: 'SELECT' | 'RESET' | 'COLOR' | 'DIFF0' | 'DIFF1',
     pressed: boolean

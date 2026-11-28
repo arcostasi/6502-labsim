@@ -193,6 +193,7 @@ export class Computer {
     // catch-up is needed here.
     const cpuCycles = this.cpu.clock();
     this.cycles += cpuCycles;
+    if (this.consoleReleasePending) this.releaseDueConsoleButtons();
   }
 
   // Execute exactly one scanline (76 CPU cycles)
@@ -255,7 +256,45 @@ export class Computer {
     this.tia.writeImmediate(reg & 0x3F, value & 0xFF);
   }
 
+  // SELECT / RESET are momentary buttons that games read once per frame. A
+  // tap shorter than that (a quick click, a key press, a browser that runs
+  // the machine in bursts) could fall between two reads, so each press is
+  // held for at least CONSOLE_HOLD_CYCLES of emulated time.
+  // 1.5 NTSC frames: a game polling once per frame always sees the press.
+  private static readonly CONSOLE_HOLD_CYCLES = 29868;
+  private consolePressedAt: Record<'SELECT' | 'RESET', number> = { SELECT: 0, RESET: 0 };
+  private consoleReleaseDue: Record<'SELECT' | 'RESET', number> = { SELECT: -1, RESET: -1 };
+  private consoleReleasePending = false;
+
+  private releaseDueConsoleButtons() {
+    let pending = false;
+    for (const key of ['SELECT', 'RESET'] as const) {
+      const due = this.consoleReleaseDue[key];
+      if (due < 0) continue;
+      if (this.cycles >= due) {
+        this.consoleReleaseDue[key] = -1;
+        this.riot.setInput(key, false);
+      } else {
+        pending = true;
+      }
+    }
+    this.consoleReleasePending = pending;
+  }
+
   public setInputState(type: 'SELECT' | 'RESET' | 'COLOR' | 'DIFF0' | 'DIFF1', value: boolean) {
+    if (type === 'SELECT' || type === 'RESET') {
+      if (value) {
+        this.consolePressedAt[type] = this.cycles;
+        this.consoleReleaseDue[type] = -1;
+      } else {
+        const due = this.consolePressedAt[type] + Computer.CONSOLE_HOLD_CYCLES;
+        if (this.cycles < due) {
+          this.consoleReleaseDue[type] = due;
+          this.consoleReleasePending = true;
+          return;
+        }
+      }
+    }
     this.riot.setInput(type, value);
 
     // Update TIA config for visual state

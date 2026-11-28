@@ -492,6 +492,9 @@ export const assemble = (source: string): AssembledOutput => {
       if (pc < ROM_BASE || pc > 0xFFFF) {
         throw new AsmError(`$${pc.toString(16).toUpperCase().padStart(4, '0')} is outside the ROM ($8000-$FFFF); use .RES for RAM variables`);
       }
+      if (written[pc - ROM_BASE]) {
+        throw new AsmError(`$${pc.toString(16).toUpperCase().padStart(4, '0')} is already used by earlier code or data (check the .ORG addresses)`);
+      }
       binary[pc - ROM_BASE] = b;
       written[pc - ROM_BASE] = 1;
       pc++;

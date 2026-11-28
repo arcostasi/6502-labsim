@@ -22,6 +22,7 @@ import crtcTypewriter from './examples/asm/crtc-typewriter.asm?raw';
 import crtcLife from './examples/asm/crtc-life.asm?raw';
 import crtcSnake from './examples/asm/crtc-snake.asm?raw';
 import atariTestcard from './examples/asm/atari-testcard.asm?raw';
+import atariDemo from './examples/asm/atari-demo.asm?raw';
 
 export interface CodeExample {
   id: string;
@@ -260,6 +261,15 @@ export const SOURCE_EXAMPLES: CodeExample[] = [
 // Atari 2600 cartridges built from source by the lab assembler (no ROM
 // images to ship). LOAD ROM on the EEPROM/CART board takes your own .bin.
 export const CART_EXAMPLES: CodeExample[] = [
+  {
+    id: 'atari-demo',
+    name: '6502 LAB demo (SELECT: 7 screens)',
+    group: 'Atari 2600 · TIA',
+    description: 'A demo cartridge written for the lab: press SELECT for the next screen (RESET: title). Big playfield text, test card, bouncing sprites, raster bars, a credits scroller, music with VU meters (fire mutes) and a joystick / console switch tester.',
+    code: src(atariDemo),
+    file: 'atari-demo.asm',
+    type: 'cart',
+  },
   {
     id: 'atari-testcard',
     name: 'TIA test card',
