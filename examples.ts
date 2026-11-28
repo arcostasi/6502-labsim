@@ -21,7 +21,6 @@ import serialMonitor from './examples/asm/serial-monitor.asm?raw';
 import crtcTypewriter from './examples/asm/crtc-typewriter.asm?raw';
 import crtcLife from './examples/asm/crtc-life.asm?raw';
 import crtcSnake from './examples/asm/crtc-snake.asm?raw';
-import atariTestcard from './examples/asm/atari-testcard.asm?raw';
 import atariDemo from './examples/asm/atari-demo.asm?raw';
 
 export interface CodeExample {
@@ -268,15 +267,6 @@ export const CART_EXAMPLES: CodeExample[] = [
     description: 'A demo cartridge written for the lab: press SELECT for the next screen (RESET: title). Big playfield text, test card, bouncing sprites, raster bars, a credits scroller, music with VU meters (fire mutes) and a joystick / console switch tester.',
     code: src(atariDemo),
     file: 'atari-demo.asm',
-    type: 'cart',
-  },
-  {
-    id: 'atari-testcard',
-    name: 'TIA test card',
-    group: 'Atari 2600 · TIA',
-    description: 'A cartridge written for the lab to check the 2600 video system: all 128 colours, players with copies and reflection, missiles, ball, playfield in score mode, collisions and the RIOT timer. Joystick steers, fire beeps, RESET restarts.',
-    code: src(atariTestcard),
-    file: 'atari-testcard.asm',
     type: 'cart',
   },
 ];

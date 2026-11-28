@@ -216,3 +216,90 @@ describe('console buttons', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// The TEST CARD screen, checked against what the real TIA does. Visible rows:
+// 0 entry, 1-27 title text, 28-29 gap, 30-33 border, 34-161 palette,
+// 162-185 grey steps (3 rows each), 186-189 border.
+// ---------------------------------------------------------------------------
+describe('test card screen', () => {
+  const WHITE = 0x0E;
+  const BLACK = 0x00;
+  const RED = 0x44;
+  const PALETTE = 34;
+  const GREY = 162;
+  const mode = (values: number[]) => {
+    const counts = new Map<number, number>();
+    for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  };
+  const positionsOf = (values: number[], color: number) => values.flatMap((v, i) => (v === color ? [i] : []));
+
+  let m: ReturnType<typeof boot>;
+  beforeEach(() => {
+    m = boot();
+    m.frame(3);
+    m.goTo(1);
+  });
+
+  it('shows all 128 colours in order, one per row', () => {
+    for (let r = 0; r < 128; r++) expect(mode(m.row(PALETTE + r)), `row ${r}`).toBe(r * 2);
+  });
+
+  it('draws 4-pixel playfield walls at the edges', () => {
+    const r = m.row(PALETTE + 100);
+    expect(r.slice(0, 4)).toEqual([WHITE, WHITE, WHITE, WHITE]);
+    expect(r[4]).toBe(100 * 2);
+  });
+
+  it('copies P1 three times 16 px apart, mirrored, and M1 with it', () => {
+    // Arrow row 0 is %00010000: pixel 3 normally, pixel 4 when reflected.
+    const tips = positionsOf(m.row(PALETTE + 56), BLACK).filter((x) => x > 40 && x < 120);
+    expect(tips).toHaveLength(3);
+    expect([tips[1] - tips[0], tips[2] - tips[1]]).toEqual([16, 16]);
+    const p1Start = tips[0] - 4;
+    // M1 (1 px) gets the same three close copies, wrapping past the right edge.
+    const m1 = positionsOf(m.row(PALETTE + 20), BLACK);
+    expect(m1).toHaveLength(3);
+    const first = m1.find((x) => x > 100)!;
+    expect(m1.sort((a, b) => a - b)).toEqual([(first + 32) % 160, first, first + 16].sort((a, b) => a - b));
+    // Same positioning routine, P1 at 60 and M1 at 140: players are drawn one
+    // pixel later than missiles and the ball.
+    expect(p1Start - 60).toBe(first - 140 + 1);
+  });
+
+  it('draws M0 and the ball 8 pixels wide', () => {
+    const whites = positionsOf(m.row(PALETTE + 20), WHITE);
+    const ball = whites.filter((x) => x >= 8 && x < 40);
+    expect(ball.length).toBeGreaterThanOrEqual(7); // one pixel may be under an M1 copy
+    expect(Math.max(...ball) - Math.min(...ball)).toBeLessThanOrEqual(7);
+    expect(whites.filter((x) => x >= 144 && x < 156).length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('colours the playfield halves with the player colours in score mode', () => {
+    const r = m.row(GREY + 3); // grey step 1 (colour $02)
+    expect(r.slice(20, 24)).toEqual([WHITE, WHITE, WHITE, WHITE]);   // left half: COLUP0
+    expect(r.slice(112, 116)).toEqual([BLACK, BLACK, BLACK, BLACK]); // right half, mirrored: COLUP1
+    expect(r.slice(116, 120)).toEqual([2, 2, 2, 2]);
+    expect(r[26]).toBe(2);
+  });
+
+  it('latches the P0-P1 collision and shows it on the border', () => {
+    const borders = new Set<number>();
+    for (let i = 0; i < 300; i++) {
+      m.frame();
+      borders.add(m.row(30)[80]);
+    }
+    expect(borders).toEqual(new Set([WHITE, RED]));
+  });
+});
+
+describe('plugging in a cartridge', () => {
+  it('clears the lab devices that are off the bus in 2600 mode', () => {
+    const comp = new Computer();
+    comp.reset(new Uint8Array(0x8000));
+    comp.crtcPrintString('LEFT OVER');
+    comp.loadCartridge(assembleCartridge(SRC).binary);
+    expect(comp.getCrtcVideoRam().every((c) => c === 0x20)).toBe(true);
+  });
+});
