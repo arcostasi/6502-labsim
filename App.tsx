@@ -5,10 +5,10 @@ import { LcdDisplay } from './components/LcdDisplay';
 import { CodeEditor, type WhitespaceMarks } from './components/CodeEditor';
 import { CpuBreakout, ViaBreakout, RomBreakout, TiaBreakout, ClockBreakout, AciaBreakout, TiaAudioKeyboard, Crtc6845Board } from './components/Visualizers';
 import { useComputer, usePanZoom } from './hooks';
-import { LabLogo, Bot, Bug, ZoomIn, ZoomOut, Maximize, Fullscreen, Move, GripVertical, FileCode, FlaskConical, Play, Pause, StepForward, RotateCcw, Trash2, Loader2, Clock, Terminal, Send, HardDrive, SpaceMark, TabMark } from './components/ui/Icons';
+import { LabLogo, Bot, Bug, ZoomIn, ZoomOut, Maximize, Fullscreen, Move, GripVertical, FileCode, FilePlus, FlaskConical, Play, Pause, StepForward, RotateCcw, Trash2, Loader2, Clock, Terminal, Send, HardDrive, SpaceMark, TabMark } from './components/ui/Icons';
 import { NeonRule, RetroButton, IconButton, RetroSelect, StatusLed, TileLabel, BitLeds, toneColor, SHELL, SHELL_GLOW } from './components/ui/Retro';
 import { TestRunner } from './components/TestRunner';
-import { EXAMPLE_GROUPS } from './examples';
+import { EXAMPLE_GROUPS, BLANK_EXAMPLE_ID } from './examples';
 import { boardGridStyle } from './components/ui/boardGrid';
 import { ClockSpeed } from './types';
 
@@ -205,6 +205,14 @@ const App: React.FC = () => {
   const sourceLines = useMemo(() => sourceCode.split('\n').length, [sourceCode]);
   const selectedExample = examples.find((ex) => ex.id === selectedExampleId);
 
+  // BLANK: start a new program from blank.asm, asking first if the code in
+  // the editor has been changed (it would be replaced).
+  const newBlankProgram = () => {
+    const edited = !loadedRomName && !!selectedExample?.code && sourceCode !== selectedExample.code;
+    if (edited && !window.confirm('Replace the code in the editor with a blank program?')) return;
+    loadExample(BLANK_EXAMPLE_ID);
+  };
+
   let activeLine = -1;
   if (state && lineMapping[state.cpu.pc] !== undefined && !loadedRomName) {
     activeLine = lineMapping[state.cpu.pc];
@@ -277,6 +285,10 @@ const App: React.FC = () => {
                 );
               })}
             </RetroSelect>
+            <RetroButton tone="cyan" size="sm" onClick={newBlankProgram} disabled={isRunning} title="New program from blank.asm">
+              <FilePlus size={13} />
+              Blank
+            </RetroButton>
             {loadedRomName && (
               <IconButton tone="red" active onClick={handleEjectRom} title="Eject ROM cartridge" aria-label="Eject ROM cartridge">
                 <Trash2 size={15} />

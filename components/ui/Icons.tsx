@@ -257,6 +257,12 @@ const ICONS = {
   ),
   check: <L d="m5 12.5 4.5 4.5L19 7.5" />,
   close: <L d="M6 6l12 12M18 6 6 18" />,
+  filePlus: (
+    <>
+      <A d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <L d="M14 3v5h5M12 11.5v6M9 14.5h6" />
+    </>
+  ),
   lab: <LabChipShape />,
   space: <L d="M4 9.5v5h16v-5" />,
   tab: <L d="M3 12h13M12 7.5l4.5 4.5-4.5 4.5M20.5 6v12" />,
@@ -310,6 +316,7 @@ export const ChevronRight = icon('chevronRight', { strokeWidth: 2.2 });
 export const Clock = icon('clock');
 export const Cpu = icon('cpu');
 export const FileCode = icon('fileCode');
+export const FilePlus = icon('filePlus');
 export const FlaskConical = icon('flask');
 export const Fullscreen = icon('fullscreen');
 export const GripVertical = icon('grip');

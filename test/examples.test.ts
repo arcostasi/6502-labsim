@@ -68,6 +68,16 @@ describe('example catalogue', () => {
   });
 });
 
+describe('blank starter', () => {
+  it('runs as is and counts on the LEDs', () => {
+    const m = boot('blank');
+    const seen = new Set<number>();
+    for (let i = 0; i < 50; i++) { m.run(7); seen.add(m.comp.getState().via.portB); }
+    expect(seen.size).toBeGreaterThan(3);
+    expect(byId('blank').code).toMatch(/^; =+\n; blank\.asm/);
+  });
+});
+
 describe('LCD examples', () => {
   it('lcd-hello writes the greeting', () => {
     const m = boot('lcd-hello');

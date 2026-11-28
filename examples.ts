@@ -2,6 +2,7 @@ import { ClockSpeed } from './types';
 
 // Each example's source lives in examples/asm/ (plain 6502 assembly, the
 // syntax described in services/assembler.ts) and is bundled as text.
+import blank from './examples/asm/blank.asm?raw';
 import lcdHello from './examples/asm/lcd-hello.asm?raw';
 import lcdDecimal from './examples/asm/lcd-decimal.asm?raw';
 import lcdMarquee from './examples/asm/lcd-marquee.asm?raw';
@@ -39,6 +40,7 @@ export interface CodeExample {
 }
 
 export const EXAMPLE_GROUPS = [
+  'New program',
   'LCD · HD44780 on the 6522 VIA',
   'LEDs · 6522 VIA Port B',
   'Serial · 6551 ACIA terminal',
@@ -52,6 +54,16 @@ export type ExampleGroup = (typeof EXAMPLE_GROUPS)[number];
 const src = (text: string) => text.replace(/\r\n/g, '\n');
 
 export const CODE_EXAMPLES: CodeExample[] = [
+  // ---- Blank ----------------------------------------------------------------
+  {
+    id: 'blank',
+    name: 'Blank',
+    group: 'New program',
+    description: "A starter for your own program: a header to fill in, the memory map, the lab's addresses as constants and the CPU set up, with MAIN waiting for your code.",
+    code: src(blank),
+    file: 'blank.asm',
+  },
+
   // ---- LCD ------------------------------------------------------------------
   {
     id: 'lcd-hello',
@@ -244,3 +256,6 @@ export const ROM_EXAMPLES: CodeExample[] = [
 export const ALL_EXAMPLES: CodeExample[] = [...CODE_EXAMPLES, ...SOURCE_EXAMPLES, ...ROM_EXAMPLES];
 
 export const DEFAULT_EXAMPLE_ID = 'lcd-hello';
+
+/** The empty starter loaded by the BLANK button. */
+export const BLANK_EXAMPLE_ID = 'blank';

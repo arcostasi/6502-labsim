@@ -74,10 +74,11 @@ Character-cell CRT controller (used in the BBC Micro, Amstrad CPC, etc.):
 
 ### Assembly Examples
 
-Seventeen ready-to-run programs, plus Microsoft BASIC and an Atari 2600 cartridge. Their sources live in [`examples/asm/`](examples/asm/); the picker groups them by the device they use, shows what each one does, and sets the clock it is written for. Every example is assembled and run by the test suite.
+A **Blank** starter (`blank.asm`, also on the **BLANK** button next to the program picker) for your own programs, seventeen ready-to-run programs, Microsoft BASIC and an Atari 2600 cartridge. Their sources live in [`examples/asm/`](examples/asm/); the picker groups them by the device they use, shows what each one does, and sets the clock it is written for. Every example is assembled and run by the test suite.
 
 | Group | Example | What it shows |
 |---|---|---|
+| New program | **Blank** | A header to fill in, the memory map, the lab's addresses as constants and a ready CPU set-up |
 | LCD | **Hello, world!** | Ben Eater's first program: HD44780 set-up through the VIA, one character at a time |
 | LCD | **Binary to decimal** | Ben Eater's divide-by-10 routine: a 16-bit counter in decimal above its binary form |
 | LCD | **Marquee** | A message scrolling across line 1 (set DDRAM address, busy-flag wait) |
