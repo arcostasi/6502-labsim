@@ -7,9 +7,10 @@
     "node": "^22.12.0 || >=24.0.0"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --bypass-lock",
+    "start": "vite build && vite preview --bypass-lock",
     "build": "vite build",
-    "preview": "vite preview",
+    "preview": "vite preview --bypass-lock",
     "lint": "tsc --noEmit --pretty && echo ✅ No type errors found!",
     "test": "vitest run",
     "test:watch": "vitest"

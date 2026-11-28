@@ -51,11 +51,14 @@ Requires **Node.js 22.12+** and a modern browser.
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000
+npm run dev        # development, live reload: http://localhost:3000
+npm run start      # production build, no reload: http://localhost:8080
 ```
 
+Several instances can run at once (for example `dev` and `start`, or two `dev`): if a port is busy the next free one is used, and the terminal shows the address.
+
 ```bash
-npm run build      # production bundle in dist/
+npm run build      # production bundle in dist/ (npm run preview serves it)
 npm test           # unit tests (Vitest)
 npm run lint       # type check
 ```
