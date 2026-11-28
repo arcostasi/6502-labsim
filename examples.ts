@@ -21,6 +21,7 @@ import serialMonitor from './examples/asm/serial-monitor.asm?raw';
 import crtcTypewriter from './examples/asm/crtc-typewriter.asm?raw';
 import crtcLife from './examples/asm/crtc-life.asm?raw';
 import crtcSnake from './examples/asm/crtc-snake.asm?raw';
+import atariTestcard from './examples/asm/atari-testcard.asm?raw';
 
 export interface CodeExample {
   id: string;
@@ -32,7 +33,12 @@ export interface CodeExample {
   code: string;
   /** Source file name shown in the editor tab. */
   file?: string;
-  type?: 'code' | 'rom';
+  /**
+   * 'code' (default): a program for the lab computer. 'cart': Atari 2600
+   * cartridge source, assembled and plugged into the cartridge slot. 'rom':
+   * a prebuilt cartridge image fetched from romPath.
+   */
+  type?: 'code' | 'rom' | 'cart';
   romPath?: string;
   /** Large sources are fetched on demand instead of living in this bundle. */
   loadCode?: () => Promise<string>;
@@ -251,19 +257,21 @@ export const SOURCE_EXAMPLES: CodeExample[] = [
   },
 ];
 
-export const ROM_EXAMPLES: CodeExample[] = [
+// Atari 2600 cartridges built from source by the lab assembler (no ROM
+// images to ship). LOAD ROM on the EEPROM/CART board takes your own .bin.
+export const CART_EXAMPLES: CodeExample[] = [
   {
-    id: 'atari-colorbar',
-    name: 'Color bars cartridge',
+    id: 'atari-testcard',
+    name: 'TIA test card',
     group: 'Atari 2600 · TIA',
-    description: 'A prebuilt Atari 2600 cartridge that races the beam to paint color bars with the TIA. It loads into the EEPROM/CART slot; LOAD ROM takes your own .bin files.',
-    code: '; This is a pre-built Atari 2600 ROM cartridge.\n; It will be loaded into the EEPROM/CART slot automatically.\n; Use the LOAD ROM button on the EEPROM/CART board to load custom ROMs.',
-    type: 'rom',
-    romPath: '/roms/colorbar_generator.bin',
+    description: 'A cartridge written for the lab to check the 2600 video system: all 128 colours, players with copies and reflection, missiles, ball, playfield in score mode, collisions and the RIOT timer. Joystick steers, fire beeps, RESET restarts.',
+    code: src(atariTestcard),
+    file: 'atari-testcard.asm',
+    type: 'cart',
   },
 ];
 
-export const ALL_EXAMPLES: CodeExample[] = [...CODE_EXAMPLES, ...SOURCE_EXAMPLES, ...ROM_EXAMPLES];
+export const ALL_EXAMPLES: CodeExample[] = [...CODE_EXAMPLES, ...SOURCE_EXAMPLES, ...CART_EXAMPLES];
 
 export const DEFAULT_EXAMPLE_ID = 'lcd-hello';
 

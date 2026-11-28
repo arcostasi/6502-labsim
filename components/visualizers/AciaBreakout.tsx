@@ -30,11 +30,32 @@ export function terminalText(codes: readonly number[]): string {
   return out.join('');
 }
 
+/** ASCII code a key sends in KEY mode, or null for keys that send nothing. */
+export function keyCode(e: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): number | null {
+  if (e.metaKey || e.altKey) return null;
+  switch (e.key) {
+    case 'Enter': return 13;
+    case 'Backspace': return 8;
+    case 'Delete': return 127;
+    case 'Escape': return 27;
+    case 'Tab': return 9;
+  }
+  if (e.key.length !== 1) return null;
+  const c = e.key.charCodeAt(0);
+  if (e.ctrlKey) {
+    const upper = e.key.toUpperCase().charCodeAt(0);
+    return upper >= 0x40 && upper <= 0x5F ? upper - 0x40 : null; // Ctrl-C = 3
+  }
+  return c >= 32 && c <= 126 ? c : null;
+}
+
 export const AciaBreakout: React.FC<AciaBreakoutProps> = ({ acia, onSendChar, onClearTerminal }) => {
   const terminalRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [inputValue, setInputValue] = useState('');
   const [activeTab, setActiveTab] = useState<TabType>('terminal');
+  // LINE: edit a line locally, Enter sends it with CR. KEY: send each key.
+  const [keyMode, setKeyMode] = useState(false);
 
   // The ACIA hands over the same array until new output arrives, so the
   // text is only rebuilt when there is something new to show.
@@ -48,6 +69,16 @@ export const AciaBreakout: React.FC<AciaBreakoutProps> = ({ acia, onSendChar, on
   }, [terminalContent]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (keyMode) {
+      // KEY mode: every key goes straight to the 6551, as on a real terminal
+      // (the program does its own echo, line editing and backspace).
+      const code = keyCode(e);
+      if (code !== null) {
+        e.preventDefault();
+        onSendChar(code);
+      }
+      return;
+    }
     if (e.key === 'Enter') {
       for (const char of inputValue) {
         const code = char.codePointAt(0);
@@ -241,19 +272,46 @@ export const AciaBreakout: React.FC<AciaBreakoutProps> = ({ acia, onSendChar, on
               <input
                 ref={inputRef}
                 type="text"
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
+                value={keyMode ? '' : inputValue}
+                onChange={(e) => {
+                  if (!keyMode) {
+                    setInputValue(e.target.value);
+                    return;
+                  }
+                  // Text that arrives without key events (paste, IME, mobile
+                  // keyboards) is sent as typed.
+                  for (const ch of e.target.value) {
+                    const code = ch.charCodeAt(0);
+                    if (code >= 32 && code <= 126) onSendChar(code);
+                  }
+                }}
                 onKeyDown={handleKeyDown}
-                placeholder="Type here..."
+                placeholder={keyMode ? 'Keys go straight to the 6551...' : 'Type here...'}
+                aria-label={keyMode ? 'Serial keyboard (each key is sent)' : 'Serial input line'}
                 className="w-full bg-black/50 border border-neutral-700 rounded px-2 py-1.5 pl-6 text-[10px] font-mono text-white placeholder-neutral-600 focus:outline-none focus:border-cyan-500"
               />
             </div>
             <button
-              onClick={handleSendClick}
-              className="px-2 py-1 bg-cyan-600 hover:bg-cyan-500 rounded text-white text-[9px] font-bold flex items-center gap-1 transition-colors"
+              type="button"
+              onClick={() => { setKeyMode((k) => !k); inputRef.current?.focus(); }}
+              title={keyMode
+                ? 'KEY mode: every key (Backspace, Esc, Ctrl-C...) is sent at once. Click for LINE mode.'
+                : 'LINE mode: edit a line here, Enter sends it with CR. Click for KEY mode.'}
+              aria-pressed={keyMode}
+              className={`px-1.5 py-1 rounded text-[8px] font-bold tracking-wider border transition-colors ${keyMode ? 'border-amber-400/60 bg-amber-500/20 text-amber-300' : 'border-neutral-700 bg-black/40 text-neutral-400 hover:text-neutral-200'}`}
             >
-              <Send size={10} />
+              {keyMode ? 'KEY' : 'LINE'}
             </button>
+            {!keyMode && (
+              <button
+                type="button"
+                onClick={handleSendClick}
+                title="Send the line (with CR)"
+                className="px-2 py-1 bg-cyan-600 hover:bg-cyan-500 rounded text-white text-[9px] font-bold flex items-center gap-1 transition-colors"
+              >
+                <Send size={10} />
+              </button>
+            )}
           </div>
 
         </div>

@@ -75,6 +75,11 @@ export class Computer {
   public loadCartridge(data: Uint8Array) {
     this.bus.loadCartridge(data);
     this.syncCycleHook();
+    // The lab's own devices are off the bus in 2600 mode: reset them so their
+    // panels (6845 screen, LCD, serial) do not keep the previous program.
+    this.via.reset();
+    this.acia.reset();
+    this.crtc.reset();
     this.tia.reset();
     this.riot.reset();
     this.cpu.reset();

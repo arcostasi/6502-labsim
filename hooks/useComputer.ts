@@ -1,9 +1,9 @@
 
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Computer } from '../services/computer';
-import { assemble } from '../services/assembler';
+import { assemble, assembleCartridge } from '../services/assembler';
 import { ComputerState, ClockSpeed } from '../types';
-import { ALL_EXAMPLES, DEFAULT_EXAMPLE_ID, CodeExample } from '../examples';
+import { ALL_EXAMPLES, DEFAULT_EXAMPLE_ID, BLANK_EXAMPLE_ID, CodeExample } from '../examples';
 
 export interface UseComputerReturn {
   state: ComputerState | null;
@@ -11,6 +11,8 @@ export interface UseComputerReturn {
   clockSpeed: ClockSpeed;
   error: string | null;
   loadedRomName: string | null;
+  /** The inserted cartridge was built from the source in the editor. */
+  romHasSource: boolean;
   sourceCode: string;
   lastAssembledCode: string;
   lineMapping: Record<number, number>;
@@ -27,7 +29,7 @@ export interface UseComputerReturn {
   handleReset: () => void;
   handleRun: () => void;
   handleStep: () => void;
-  handleLoadRom: (data: Uint8Array, name: string) => void;
+  handleLoadRom: (data: Uint8Array, name: string, sourceLineMapping?: Record<number, number>) => void;
   handleEjectRom: () => void;
   toggleTiaFormat: () => void;
   toggleTiaScanlineLimit: () => void;
@@ -62,6 +64,7 @@ export function useComputer(): UseComputerReturn {
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadedRomName, setLoadedRomName] = useState<string | null>(null);
+  const [romHasSource, setRomHasSource] = useState(false);
   const [selectedExampleId, setSelectedExampleId] = useState(DEFAULT_EXAMPLE_ID);
   // TIA audio is on by default. The output only starts making sound after the
   // first user gesture (browser autoplay policy), so enabling it here is safe.
@@ -119,30 +122,41 @@ export function useComputer(): UseComputerReturn {
     setIsRunning(false);
   }, [loadedRomName, sourceCode, syncState]);
 
-  const handleLoadRom = useCallback((data: Uint8Array, name: string) => {
+  const handleLoadRom = useCallback((data: Uint8Array, name: string, sourceLineMapping?: Record<number, number>) => {
     if (data.length === 0) {
-      // Eject
+      // Eject. The editor goes back to a lab program: what it holds, or the
+      // blank starter if that is the source of the cartridge just ejected.
       setLoadedRomName(null);
+      setRomHasSource(false);
       setClockSpeed(ClockSpeed.MEDIUM);
       setIsRunning(false);
+      let code = sourceCode;
+      if (romHasSource) {
+        code = ALL_EXAMPLES.find(e => e.id === BLANK_EXAMPLE_ID)?.code ?? '';
+        setSourceCode(code);
+        setSelectedExampleId(BLANK_EXAMPLE_ID);
+      }
 
       setTimeout(() => {
-        const { binary, lineMapping: mapping } = assemble(sourceCode);
+        const { binary, lineMapping: mapping } = assemble(code);
         compRef.current.reset(binary);
-        setLastAssembledCode(sourceCode);
+        setLastAssembledCode(code);
         setLineMapping(mapping);
         syncState();
       }, 50);
     } else {
-      // Load Cartridge
+      // Load Cartridge. A cartridge built from source keeps its PC -> line
+      // map (active line, breakpoints); a plain .bin has none.
       compRef.current.loadCartridge(data);
       setLoadedRomName(name);
+      setRomHasSource(sourceLineMapping !== undefined);
+      setLineMapping(sourceLineMapping ?? {});
       setClockSpeed(ClockSpeed.ATARI_2600);
       syncState();
       setIsRunning(true);
       setError(null);
     }
-  }, [sourceCode, syncState]);
+  }, [sourceCode, romHasSource, syncState]);
 
   const handleRun = useCallback(() => {
     if (isRunning) {
@@ -236,7 +250,16 @@ export function useComputer(): UseComputerReturn {
     setError(null);
     setBreakpoints(new Set());
 
-    if (example.type === 'rom' && example.romPath) {
+    if (example.type === 'cart') {
+      // Cartridge source: assemble it and plug the 4 KB image in.
+      setSourceCode(example.code);
+      const cart = assembleCartridge(example.code);
+      if (cart.error) {
+        setError(cart.error);
+        return;
+      }
+      handleLoadRom(cart.binary, example.file ?? `${example.id}.asm`, cart.lineMapping);
+    } else if (example.type === 'rom' && example.romPath) {
       // Load ROM from file
       setSourceCode(example.code);
       fetch(example.romPath)
@@ -257,6 +280,7 @@ export function useComputer(): UseComputerReturn {
       // Regular code example - fully eject any loaded ROM and reset computer
       setIsRunning(false);
       setLoadedRomName(null);
+      setRomHasSource(false);
       setClockSpeed(example.clockSpeed ?? ClockSpeed.MEDIUM);
 
       const assembleAndReset = (code: string) => {
@@ -471,6 +495,7 @@ export function useComputer(): UseComputerReturn {
     clockSpeed,
     error,
     loadedRomName,
+    romHasSource,
     sourceCode,
     lastAssembledCode,
     lineMapping,

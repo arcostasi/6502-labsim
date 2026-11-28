@@ -543,3 +543,23 @@ export const assemble = (source: string): AssembledOutput => {
 
   return { binary, mapping, lineMapping };
 };
+
+/**
+ * Build an Atari 2600 cartridge: the source is assembled like any program
+ * (code at .ORG $F000, vectors at $FFFC) and the last 4 KB of the image,
+ * $F000-$FFFF, become the cartridge ROM.
+ */
+export const assembleCartridge = (source: string): AssembledOutput => {
+  const out = assemble(source);
+  if (out.error) return out;
+  const fail = (error: string): AssembledOutput => ({ binary: new Uint8Array(0), mapping: {}, lineMapping: {}, error });
+  const binary = out.binary.slice(0x7000);
+  const reset = binary[0xFFC] | (binary[0xFFD] << 8);
+  if (reset < 0xF000) return fail('A cartridge needs its code at $F000-$FFFF and the reset vector at $FFFC');
+  for (const pc of Object.keys(out.lineMapping)) {
+    if (Number(pc) < 0xF000) {
+      return fail(`Code at $${Number(pc).toString(16).toUpperCase()} is outside the 4 KB cartridge ($F000-$FFFF)`);
+    }
+  }
+  return { ...out, binary };
+};

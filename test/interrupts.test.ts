@@ -247,3 +247,27 @@ describe('serial terminal text', () => {
     expect(terminalText([...codes, 8, 0x4F, 13, 10, 0x41, 127, 127])).toBe('HELLO\n');
   });
 });
+
+describe('serial terminal KEY mode', () => {
+  it('maps keys to the codes a terminal sends', async () => {
+    const { keyCode } = await import('../components/visualizers/AciaBreakout');
+    expect(keyCode({ key: 'a' })).toBe(0x61);
+    expect(keyCode({ key: 'Enter' })).toBe(13);
+    expect(keyCode({ key: 'Backspace' })).toBe(8);
+    expect(keyCode({ key: 'Escape' })).toBe(27);
+    expect(keyCode({ key: 'c', ctrlKey: true })).toBe(3);
+    expect(keyCode({ key: 'Shift' })).toBeNull();
+    expect(keyCode({ key: 'v', metaKey: true })).toBeNull();
+  });
+
+  it('lets the echo example erase a typed character', () => {
+    const ex = CODE_EXAMPLES.find((e) => e.id === 'serial-echo')!;
+    const comp = new Computer();
+    comp.reset(assemble(ex.code).binary);
+    comp.run(200_000);
+    for (const code of [0x41, 0x42, 8, 0x43]) { comp.sendSerialChar(code); comp.run(50_000); }
+    return import('../components/visualizers/AciaBreakout').then(({ terminalText }) => {
+      expect(terminalText(comp.getState().acia.txBuffer).endsWith('AC')).toBe(true);
+    });
+  });
+});

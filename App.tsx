@@ -28,6 +28,7 @@ const App: React.FC = () => {
     clockSpeed,
     error,
     loadedRomName,
+    romHasSource,
     sourceCode,
     lineMapping,
     selectedExampleId,
@@ -229,7 +230,9 @@ const App: React.FC = () => {
   const onConsoleSelect = useCallback((p: boolean) => handleConsoleInput('SELECT', p), [handleConsoleInput]);
 
   let activeLine = -1;
-  if (state && lineMapping[state.cpu.pc] !== undefined && !loadedRomName) {
+  // A cartridge loaded from a .bin has an empty line map; one built from
+  // source shows its executing line like any program.
+  if (state && lineMapping[state.cpu.pc] !== undefined) {
     activeLine = lineMapping[state.cpu.pc];
   }
 
@@ -412,10 +415,10 @@ const App: React.FC = () => {
             activeLine={activeLine}
             readOnly={busy}
             whitespace={whitespace}
-            breakpoints={loadedRomName ? undefined : breakpoints}
-            onToggleBreakpoint={loadedRomName ? undefined : toggleBreakpoint}
+            breakpoints={loadedRomName && !romHasSource ? undefined : breakpoints}
+            onToggleBreakpoint={loadedRomName && !romHasSource ? undefined : toggleBreakpoint}
           />
-          {loadedRomName && (
+          {loadedRomName && !romHasSource && (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0b0d10]/85 backdrop-blur-sm">
               <div className="flex flex-col items-center gap-2 rounded-xl border border-amber-300/25 bg-white/[0.03] px-8 py-6 text-center shadow-[0_10px_30px_rgba(0,0,0,0.5),0_0_30px_rgba(251,191,36,0.08)]">
                 <HardDrive size={28} className="text-amber-300" />
